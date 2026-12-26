@@ -1172,7 +1172,10 @@ private fun CommunicationsScreen(
                     Text(a.optString("title"), fontWeight = FontWeight.SemiBold)
                     Text(a.optString("branch_name"))
                     Text(a.optString("body"))
-                    if (!a.optBoolean("acknowledged")) {
+                    if (isOwner) {
+                        Text(if (a.optBoolean("direct")) "پیام اختصاصی ارسال‌شده" else "ابلاغیه منتشرشده",
+                            color = MaterialTheme.colorScheme.secondary)
+                    } else if (!a.optBoolean("acknowledged")) {
                         TextButton(onClick = {
                             scope.launch {
                                 try {
