@@ -21,13 +21,33 @@ Set these in the backend host's Secret Manager, never in Git:
 - Optional `OPENAI_LIVE_MODEL` (defaults to `gpt-live-1.1`) and `OPENAI_LIVE_VOICE` (defaults to `marin`).
 
 ## Phone provider and routing
-Purchase or assign an inbound DID/SIP number from a provider that explicitly supports the required Iranian inbound route and can route SIP over TLS with SRTP media to OpenAI's SIP endpoint. Configure the provider's SIP destination as:
 
+**Selected procurement route: Telobal Belgian fixed DID (not yet purchased).** The current public Belgium listing shows standard geographic/national DID options with free setup and a published monthly price of USD 4.99; the final Iranian-toman checkout amount, number inventory, and eligibility must be confirmed in the logged-in order flow before payment. Telobal's Persian FAQ states that incoming calls can be routed to SIP equipment and that Shetab/card-to-card-network payment is supported. Public SIP notes currently document UDP signaling on port 5060 and G.711 A-law/U-law; they do not prove direct TLS/SRTP compatibility with OpenAI.
+
+Provider references:
+- Belgium inventory: https://www.telobal.com/phone-numbers/belgium
+- Persian FAQ and SIP routing/payment details: https://www.telobal.com/fa/faq
+- Number selection and ordering: https://www.telobal.com/fa/phone-numbers
+
+**Required topology:** ordinary PSTN caller -> Belgian Telobal DID -> Telobal SIP delivery -> controlled MAHDYAR SBC -> OpenAI Live SIP endpoint. Do not configure Telobal to send directly to OpenAI until Telobal confirms TLS signaling and SRTP media support. The SBC must terminate the provider's supported SIP/media leg and originate a separately secured TLS/SRTP leg to OpenAI. Do not forward the call to a mobile/PSTN number; this adds per-minute charges and bypasses the intended SIP integration.
+
+OpenAI SIP destination on the secured SBC-to-OpenAI leg:
 `sip:PROJECT_ID@sip.api.openai.com;transport=tls`
 
-Use `sip:PROJECT_ID@sip-eu.api.openai.com;transport=tls` if the project is configured for European data residency and the provider supports that route. The provider must confirm SIP TLS signaling and SRTP media compatibility; a provider's claim of outbound calls to Iran does not prove that it can supply an inbound Iranian number.
+Use `sip:PROJECT_ID@sip-eu.api.openai.com;transport=tls` only if the OpenAI project is configured for European data residency and that endpoint is selected deliberately. The backend webhook remains:
+`https://YOUR_API_HOST/webhooks/openai/voice`
+Subscribe the OpenAI project webhook to `live.transport.incoming`, preserve the raw request body and signature headers, and configure the voice gateway secrets in the host's Secret Manager.
 
-Create an OpenAI project webhook subscribed to `live.transport.incoming` and point it to the deployed HTTPS endpoint `https://YOUR_API_HOST/webhooks/openai/voice`. Preserve the raw request body and the three webhook signature headers.
+### Telobal order and technical acceptance checklist
+1. Select a Belgian geographic fixed DID (not the +32-48 SMS-capable mobile product and not toll-free) from the current inventory.
+2. Before payment, verify the final payable amount is displayed in toman and the checkout uses an Iranian bank/Shetab gateway. Do not proceed if checkout requires USD or a foreign card.
+3. Ask Telobal to confirm in writing that the exact DID accepts ordinary inbound voice calls from the owner's actual carrier and that inbound PSTN calls can be routed to a customer-controlled SIP SBC.
+4. Confirm caller-ID preservation in SIP `From` and/or `P-Asserted-Identity`, DTMF RFC2833, G.711 codec, channel count, inbound minute charges, renewal/cancellation rules, and any Belgian end-user/address/document requirements.
+5. Ask for the SIP delivery mode, source IPs, authentication method, and whether SIP over UDP/RTP is the only supported customer-facing transport. The public FAQ currently lists UDP port 5060 and RTP media ranges; do not assume TLS/SRTP is available on this leg.
+6. Only after the provider confirms the route, configure a controlled SBC to bridge the Telobal leg to OpenAI using TLS/SRTP. Firewall the SBC to the provider's published signaling/media ranges and OpenAI's required endpoints; do not expose an unauthenticated SIP listener to the public internet.
+7. Test a real call from the owner's normal phone dialer, verify the correct E.164 caller identity reaches the webhook, verify non-allowlisted callers are rejected, and measure audio in both directions before enabling any business tools.
+
+The owner allowlist `VOICE_OWNER_ALLOWLIST` must contain the owner's calling number(s), not the Belgian destination DID. Caller ID can be spoofed, so allowlisting is only a first gate. Do not expose private business data or mutating tools until a second factor (PIN/strong verification), role authorization, explicit spoken confirmation, and audit logging are implemented.
 
 ## Go-live checklist
 1. Choose an Iranian DID or an existing SIP/PBX number with inbound routing.
