@@ -33,6 +33,13 @@ private enum class MainTab(val title: String, val symbol: String) {
     REPORTS("گزارش", "▤"), ACCOUNT("حساب", "◉")
 }
 private data class BranchUi(val number: Int, val title: String, val subtitle: String)
+private fun String.normalizedDigits(): String = map { ch ->
+    when (ch) {
+        in '۰'..'۹' -> '0' + (ch - '۰')
+        in '٠'..'٩' -> '0' + (ch - '٠')
+        else -> ch
+    }
+}.joinToString("")
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -477,9 +484,9 @@ private fun OperationsScreen(
         ScreenHeading("عملیات روزانه", "ثبت مستقیم فروش، هزینه و گردش صندوق")
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(branchId, { branchId = it.filter(Char::isDigit) },
+                OutlinedTextField(branchId, { branchId = it.normalizedDigits().filter(Char::isDigit) },
                     modifier = Modifier.fillMaxWidth(), label = { Text("شماره شعبه (۱ تا ۹)") }, singleLine = true)
-                OutlinedTextField(amount, { amount = it.filter { ch -> ch.isDigit() || ch == ',' } },
+                OutlinedTextField(amount, { amount = it.normalizedDigits().filter { ch -> ch.isDigit() || ch == ',' } },
                     modifier = Modifier.fillMaxWidth(), label = { Text("مبلغ به تومان") }, singleLine = true)
                 OutlinedTextField(description, { description = it }, modifier = Modifier.fillMaxWidth(),
                     label = { Text("شرح عملیات (اختیاری)") }, maxLines = 2)
