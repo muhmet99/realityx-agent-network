@@ -5,6 +5,15 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -84,8 +93,9 @@ private fun MahdyarApp(context: Context) {
     // Access tokens intentionally stay in memory only; the user signs in again after app restart.
     var token by remember { mutableStateOf("") }
     var urlDraft by remember { mutableStateOf(apiUrl) }
-    var settingsOpen by remember { mutableStateOf(apiUrl.isBlank()) }
-    var loginOpen by remember { mutableStateOf(apiUrl.isNotBlank()) }
+    var settingsOpen by remember { mutableStateOf(false) }
+    var loginOpen by remember { mutableStateOf(false) }
+    var showIntro by remember { mutableStateOf(true) }
     var usernameDraft by remember { mutableStateOf("") }
     var passwordDraft by remember { mutableStateOf("") }
     var changePasswordOpen by remember { mutableStateOf(false) }
@@ -109,6 +119,12 @@ private fun MahdyarApp(context: Context) {
         onSurfaceVariant = Color(0xFFB6C2D2), outline = Color(0xFF34445A)
     )) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            if (showIntro) {
+                MahdyarIntro {
+                    showIntro = false
+                    if (apiUrl.isBlank()) settingsOpen = true else loginOpen = true
+                }
+            } else {
             Scaffold(
                 containerColor = MaterialTheme.colorScheme.background,
                 topBar = {
@@ -314,6 +330,62 @@ private fun MahdyarApp(context: Context) {
                     }
                 )
             }
+        }
+    }
+            }
+}
+
+
+@Composable
+private fun MahdyarIntro(onFinished: () -> Unit) {
+    val reveal = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        reveal.animateTo(1f, animationSpec = tween(1150, easing = FastOutSlowInEasing))
+        delay(650)
+        onFinished()
+    }
+    val progress = reveal.value
+    val gold = Color(0xFFD8B875)
+    Box(Modifier.fillMaxSize().background(Color(0xFF080F1C)), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(13.dp)) {
+            Canvas(Modifier.size(184.dp).graphicsLayer {
+                scaleX = 0.82f + progress * 0.18f
+                scaleY = 0.82f + progress * 0.18f
+                alpha = progress
+            }) {
+                val w = size.width
+                val h = size.height
+                drawCircle(color = gold.copy(alpha = 0.07f), radius = w * 0.47f)
+                drawCircle(color = gold.copy(alpha = 0.13f), radius = w * 0.39f, style = Stroke(width = w * 0.012f))
+                val arch = Path().apply {
+                    moveTo(w * 0.20f, h * 0.72f)
+                    lineTo(w * 0.20f, h * 0.47f)
+                    cubicTo(w * 0.20f, h * 0.22f, w * 0.80f, h * 0.22f, w * 0.80f, h * 0.47f)
+                    lineTo(w * 0.80f, h * 0.72f)
+                }
+                drawPath(arch, color = gold.copy(alpha = 0.72f), style = Stroke(width = w * 0.018f))
+                val mark = Path().apply {
+                    moveTo(w * 0.27f, h * 0.58f)
+                    cubicTo(w * 0.37f, h * 0.37f, w * 0.43f, h * 0.38f, w * 0.51f, h * 0.55f)
+                    cubicTo(w * 0.59f, h * 0.70f, w * 0.68f, h * 0.66f, w * 0.75f, h * 0.43f)
+                    cubicTo(w * 0.80f, h * 0.30f, w * 0.87f, h * 0.36f, w * 0.85f, h * 0.54f)
+                }
+                drawPath(mark, color = gold, style = Stroke(width = w * 0.035f))
+                for (row in 0..2) for (column in 0..2) {
+                    drawCircle(
+                        color = if (row == 1 && column == 1) Color(0xFF72C7B5) else gold,
+                        radius = if (row == 1 && column == 1) w * 0.027f else w * 0.016f,
+                        center = Offset(w * (0.29f + column * 0.21f), h * (0.16f + row * 0.34f))
+                    )
+                }
+            }
+            Text("مهدیار", color = Color(0xFFF4F0E5), style = MaterialTheme.typography.displaySmall,
+                fontWeight = FontWeight.Bold, modifier = Modifier.graphicsLayer { alpha = progress })
+            Text("مدیریت هوشمند، یکپارچه و مطمئن", color = Color(0xFFB6C2D2),
+                style = MaterialTheme.typography.bodyMedium, modifier = Modifier.graphicsLayer { alpha = progress })
+            Spacer(Modifier.height(16.dp))
+            Box(Modifier.width(54.dp).height(2.dp).background(gold.copy(alpha = 0.7f), RoundedCornerShape(2.dp))
+                .graphicsLayer { scaleX = progress })
         }
     }
 }
