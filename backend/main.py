@@ -68,6 +68,10 @@ async def health():
 async def owner_agent_hub():
     return FileResponse(Path(__file__).with_name("agent_hub.html"), media_type="text/html")
 
+@app.get("/owner/users", include_in_schema=False)
+async def owner_users():
+    return FileResponse(Path(__file__).with_name("users.html"), media_type="text/html")
+
 @app.get("/v1/agents")
 async def list_agents(user: User = Depends(current_user), db: Session = Depends(get_db)):
     agents = db.scalars(select(AgentRecord).where(AgentRecord.enabled.is_(True)).order_by(AgentRecord.name)).all()
