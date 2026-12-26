@@ -469,7 +469,7 @@ private fun MahdyarApp(context: Context) {
                 MahdyarIntro(
                     onFinished = {
                         showIntro = false
-                        if (apiUrl.isBlank()) settingsOpen = true else loginOpen = true
+                        if (apiUrl.isBlank()) settingsOpen = true else if (token.isBlank()) loginOpen = true
                     },
                     onSettings = {
                         showIntro = false
