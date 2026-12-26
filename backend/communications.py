@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, select, func
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
-from auth import Base, User, current_user, get_db
+from auth import Base, Branch, User, current_user, get_db
 from business import require_branch, permitted_branch_ids
 
 router = APIRouter(prefix="/v1", tags=["communications"])
@@ -177,8 +177,7 @@ def create_bulk_announcement(data: BulkAnnouncementInput,
     branch_ids = data.branch_ids
     if len(set(branch_ids)) != len(branch_ids) or any(branch_id < 1 or branch_id > 9 for branch_id in branch_ids):
         raise HTTPException(status_code=422, detail="فهرست شعب باید شامل شماره‌های یکتا از ۱ تا ۹ باشد.")
-    branches = db.scalars(select(__import__("auth").Branch).where(
-        __import__("auth").Branch.id.in_(branch_ids))).all()
+    branches = db.scalars(select(Branch).where(Branch.id.in_(branch_ids))).all()
     if {branch.id for branch in branches} != set(branch_ids):
         raise HTTPException(status_code=422, detail="یکی از شعب انتخاب‌شده وجود ندارد.")
     rows = [
