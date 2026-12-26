@@ -79,7 +79,7 @@ class ChatResponse(BaseModel):
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "service": "mahdyar-api", "llm_configured": bool(os.getenv("LLM_API_KEY"))}
+    return {"status": "ok", "service": "mahdyar-api", "llm_configured": bool(os.getenv("LLM_API_KEY") or os.getenv("OPENAI_API_KEY"))}
 
 @app.get("/owner/agent-hub", include_in_schema=False)
 async def owner_agent_hub():
