@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Generator
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from jose import JWTError, jwt
 from passlib.context import CryptContext
 from pydantic import BaseModel, Field
@@ -19,6 +19,8 @@ if not JWT_SECRET:
 JWT_ALGORITHM = "HS256"
 ACCESS_TOKEN_MINUTES = int(os.getenv("ACCESS_TOKEN_MINUTES", "15"))
 pwd_context = CryptContext(schemes=["argon2"], deprecated="auto")
+# Used to perform a password hash verification even when a username is unknown.
+DUMMY_PASSWORD_HASH = pwd_context.hash("mahdyar-dummy-password-never-valid")
 
 engine = create_engine(
     DATABASE_URL,
@@ -83,7 +85,11 @@ def create_access_token(user: User) -> str:
     }
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
-def current_user(authorization: str | None = Header(default=None), db: Session = Depends(get_db)) -> User:
+def current_user(
+    request: Request,
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+) -> User:
     if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(status_code=401, detail="ابتدا وارد حساب شوید.")
     token = authorization[7:].strip()
@@ -95,6 +101,12 @@ def current_user(authorization: str | None = Header(default=None), db: Session =
     user = db.get(User, user_id) if user_id else None
     if not user or not user.is_active:
         raise HTTPException(status_code=401, detail="حساب فعال نیست.")
+    # A first-login account may access only /me and change-password until its
+    # temporary password has been replaced. Enforce this in the API, not UI.
+    if user.must_change_password and request.url.path not in {
+        "/v1/auth/me", "/v1/auth/change-password"
+    }:
+        raise HTTPException(status_code=403, detail="برای ادامه ابتدا رمز اولیه را تغییر دهید.")
     return user
 
 def require_owner(user: User = Depends(current_user)) -> User:
@@ -121,8 +133,10 @@ router = APIRouter(prefix="/v1/auth", tags=["authentication"])
 @router.post("/login")
 def login(data: LoginInput, db: Session = Depends(get_db)):
     user = db.scalar(select(User).where(User.username == data.username))
-    # Verify a dummy hash for unknown users to reduce username enumeration timing differences.
-    if not user or not verify_password(data.password, user.password_hash):
+    # Always perform an Argon2 verification to reduce username enumeration timing differences.
+    candidate_hash = user.password_hash if user else DUMMY_PASSWORD_HASH
+    password_ok = verify_password(data.password, candidate_hash)
+    if not user or not password_ok:
         raise HTTPException(status_code=401, detail="نام کاربری یا رمز عبور اشتباه است.")
     if not user.is_active:
         raise HTTPException(status_code=403, detail="این حساب غیرفعال است.")
