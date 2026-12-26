@@ -731,8 +731,8 @@ private fun InventoryPanel(apiUrl: String, token: String, branches: List<BranchU
 private fun ReportsScreen(padding: PaddingValues, apiUrl: String, token: String) {
     val context = LocalContext.current
     var pendingExcelBytes by remember { mutableStateOf<ByteArray?>(null) }
-    val startDate = remember { LocalDate.now().withDayOfMonth(1).toString() }
-    val endDate = remember { LocalDate.now().toString() }
+    var startDate by remember { mutableStateOf(LocalDate.now().withDayOfMonth(1).toString()) }
+    var endDate by remember { mutableStateOf(LocalDate.now().toString()) }
     var branchFilter by remember { mutableStateOf("") }
     var report by remember { mutableStateOf(JSONObject()) }
     var loading by remember { mutableStateOf(false) }
@@ -767,7 +767,9 @@ private fun ReportsScreen(padding: PaddingValues, apiUrl: String, token: String)
         ScreenHeading("گزارش‌های مدیریتی", "گزارش سود و زیان تفکیکی ۹ شعبه")
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("بازه گزارش: $startDate تا $endDate", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("بازه زمانی گزارش", fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(startDate, { startDate = it.trim() }, label = { Text("از تاریخ (YYYY-MM-DD)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(endDate, { endDate = it.trim() }, label = { Text("تا تاریخ (YYYY-MM-DD)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                 OutlinedTextField(
                     value = branchFilter,
                     onValueChange = { branchFilter = it.normalizedDigits() },
@@ -775,8 +777,11 @@ private fun ReportsScreen(padding: PaddingValues, apiUrl: String, token: String)
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
+                val validRange = runCatching { !LocalDate.parse(endDate).isBefore(LocalDate.parse(startDate)) && java.time.temporal.ChronoUnit.DAYS.between(LocalDate.parse(startDate), LocalDate.parse(endDate)) <= 366 }.getOrDefault(false)
                 Button(onClick = {
-                    if (branchFilter.isNotBlank() && (branchFilter.toIntOrNull() ?: 0) !in 1..9) {
+                    if (!validRange) {
+                        message = "تاریخ‌ها معتبر نیستند یا بازه بیش از ۳۶۶ روز است."
+                    } else if (branchFilter.isNotBlank() && (branchFilter.toIntOrNull() ?: 0) !in 1..9) {
                         message = "شماره شعبه باید بین ۱ تا ۹ باشد."
                     } else {
                         loading = true
@@ -791,7 +796,7 @@ private fun ReportsScreen(padding: PaddingValues, apiUrl: String, token: String)
                             } finally { loading = false }
                         }
                     }
-                }, enabled = !loading && !exporting, modifier = Modifier.fillMaxWidth()) {
+                }, enabled = !loading && !exporting && validRange, modifier = Modifier.fillMaxWidth()) {
                     Text(if (loading) "در حال دریافت…" else "دریافت گزارش")
                 }
                 OutlinedButton(onClick = {
@@ -812,7 +817,7 @@ private fun ReportsScreen(padding: PaddingValues, apiUrl: String, token: String)
                             } finally { exporting = false }
                         }
                     }
-                }, enabled = !loading && !exporting, modifier = Modifier.fillMaxWidth()) {
+                }, enabled = !loading && !exporting && validRange, modifier = Modifier.fillMaxWidth()) {
                     Text(if (exporting) "در حال ساخت فایل اکسل…" else "خروجی Excel برای چاپ")
                 }
                 Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
