@@ -30,6 +30,21 @@ services:
       OWNER_PASSWORD: ${OWNER_PASSWORD:?Set OWNER_PASSWORD in .env}
       ACCESS_TOKEN_MINUTES: "15"
       RATE_LIMIT_PER_MINUTE: "30"
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
+      LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_WEBHOOK_SECRET: ${OPENAI_WEBHOOK_SECRET:-}
+      OPENAI_LIVE_MODEL: ${OPENAI_LIVE_MODEL:-gpt-live-1.1}
+      OPENAI_LIVE_VOICE: ${OPENAI_LIVE_VOICE:-marin}
+      VOICE_OWNER_ALLOWLIST: ${VOICE_OWNER_ALLOWLIST:-}
+      VOICE_OWNER_PIN_HASH: ${VOICE_OWNER_PIN_HASH:-}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     ports:
       - "127.0.0.1:8000:8000"
 
