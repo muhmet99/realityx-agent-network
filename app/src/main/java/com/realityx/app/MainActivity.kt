@@ -726,38 +726,90 @@ private fun InventoryPanel(apiUrl: String, token: String, branches: List<BranchU
 
 @Composable
 private fun ReportsScreen(padding: PaddingValues, apiUrl: String, token: String) {
+    val context = LocalContext.current
     val startDate = remember { LocalDate.now().withDayOfMonth(1).toString() }
     val endDate = remember { LocalDate.now().toString() }
+    var branchFilter by remember { mutableStateOf("") }
     var report by remember { mutableStateOf(JSONObject()) }
     var loading by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf("برای دریافت گزارش، دکمه به‌روزرسانی را بزنید.") }
+    var exporting by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("بازه و شعبه را انتخاب و گزارش را دریافت کنید.") }
     val scope = rememberCoroutineScope()
-
-    fun loadReport() {
-        if (apiUrl.isBlank() || token.isBlank()) {
-            message = "برای مشاهده گزارش ابتدا وارد حساب شوید."
-            return
-        }
-        loading = true
-        scope.launch {
+    val saveExcel = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+    ) { uri ->
+        if (uri != null) {
             try {
-                report = withContext(Dispatchers.IO) {
-                    apiRequest(apiUrl, "/v1/reports/profit-loss?start_date=$startDate&end_date=$endDate", accessToken = token)
-                }
-                message = "گزارش از سرور دریافت شد."
+                val bytes = pendingExcelBytes
+                if (bytes != null) {
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    message = "فایل اکسل ذخیره شد و برای چاپ آماده است."
+                } else message = "داده فایل برای ذخیره موجود نیست."
             } catch (e: Exception) {
-                message = e.message ?: "دریافت گزارش ناموفق بود."
-            } finally { loading = false }
-        }
+                message = e.message ?: "ذخیره فایل ناموفق بود."
+            }
+        } else message = "ذخیره فایل لغو شد."
     }
 
-    Column(Modifier.fillMaxSize().padding(padding).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        ScreenHeading("گزارش‌های مدیریتی", "گزارش سود و زیان از داده‌های ثبت‌شده")
+    fun queryPath(extension: String): String {
+        val branchQuery = branchFilter.normalizedDigits().toIntOrNull()?.let { "&branch_id=$it" }.orEmpty()
+        return "/v1/reports/profit-loss$extension?start_date=$startDate&end_date=$endDate$branchQuery"
+    }
+
+    Column(Modifier.fillMaxSize().padding(padding).padding(18.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        ScreenHeading("گزارش‌های مدیریتی", "گزارش سود و زیان تفکیکی ۹ شعبه")
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("بازه گزارش: $startDate تا $endDate", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Button(onClick = { loadReport() }, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (loading) "در حال دریافت…" else "دریافت گزارش از سرور")
+                OutlinedTextField(
+                    value = branchFilter,
+                    onValueChange = { branchFilter = it.normalizedDigits() },
+                    label = { Text("شماره شعبه (خالی = همه شعب مجاز)") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+                Button(onClick = {
+                    if (branchFilter.isNotBlank() && (branchFilter.toIntOrNull() ?: 0) !in 1..9) {
+                        message = "شماره شعبه باید بین ۱ تا ۹ باشد."
+                    } else {
+                        loading = true
+                        scope.launch {
+                            try {
+                                report = withContext(Dispatchers.IO) {
+                                    apiRequest(apiUrl, queryPath(""), accessToken = token)
+                                }
+                                message = "گزارش از سرور دریافت شد."
+                            } catch (e: Exception) {
+                                message = e.message ?: "دریافت گزارش ناموفق بود."
+                            } finally { loading = false }
+                        }
+                    }
+                }, enabled = !loading && !exporting, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (loading) "در حال دریافت…" else "دریافت گزارش")
+                }
+                OutlinedButton(onClick = {
+                    if (branchFilter.isNotBlank() && (branchFilter.toIntOrNull() ?: 0) !in 1..9) {
+                        message = "شماره شعبه باید بین ۱ تا ۹ باشد."
+                    } else {
+                        exporting = true
+                        scope.launch {
+                            try {
+                                val bytes = withContext(Dispatchers.IO) {
+                                    apiDownload(apiUrl, queryPath(".xlsx"), token)
+                                }
+                                pendingExcelBytes = bytes
+                                saveExcel.launch("Mahdyar-Financial-$startDate-$endDate.xlsx")
+                                message = "فایل آماده است؛ محل ذخیره را انتخاب کنید."
+                            } catch (e: Exception) {
+                                message = e.message ?: "خروجی اکسل ناموفق بود."
+                            } finally { exporting = false }
+                        }
+                    }
+                }, enabled = !loading && !exporting, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (exporting) "در حال ساخت فایل اکسل…" else "خروجی Excel برای چاپ")
                 }
                 Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (report.length() > 0) {
@@ -783,10 +835,12 @@ private fun ReportsScreen(padding: PaddingValues, apiUrl: String, token: String)
                 }
             }
         }
-        Text("این گزارش بر اساس فروش و هزینه‌های ثبت‌شده است؛ تا زمان تکمیل حسابداری، گزارش رسمی دفاتر مالی محسوب نمی‌شود.",
+        Text("گزارش بر اساس فروش و هزینه‌های ثبت‌شده تهیه می‌شود. فایل Excel راست‌چین، تفکیک‌شده بر اساس شعب و با تنظیمات چاپ A4 افقی است.",
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     }
 }
+
+private var pendingExcelBytes: ByteArray? = null
 
 @Composable
 private fun AccountScreen(padding: PaddingValues, status: String, apiUrl: String, onLogout: () -> Unit) {
