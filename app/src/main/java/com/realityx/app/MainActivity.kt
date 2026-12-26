@@ -794,7 +794,7 @@ private fun CommunicationsScreen(
                     OutlinedTextField(announcementBody, { announcementBody = it }, label = { Text("متن ابلاغیه") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
                     OutlinedTextField(announcementBranch, { announcementBranch = it.normalizedDigits() }, label = { Text("شماره شعبه؛ صفر = همه ۹ شعبه") }, modifier = Modifier.fillMaxWidth())
                     Button(enabled = !busy && announcementTitle.length >= 2 && announcementBody.length >= 2 &&
-                        (announcementBranch.toIntOrNull() in 0..9), onClick = {
+                        ((announcementBranch.toIntOrNull() ?: -1) in 0..9), onClick = {
                         scope.launch {
                             busy = true
                             try {
@@ -817,7 +817,7 @@ private fun CommunicationsScreen(
                     OutlinedTextField(branchId, { branchId = it.normalizedDigits() }, label = { Text("شماره شعبه شما") }, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(subject, { subject = it }, label = { Text("موضوع پیام") }, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(body, { body = it }, label = { Text("متن پیام") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
-                    Button(enabled = !busy && subject.length >= 2 && body.length >= 2 && branchId.toIntOrNull() in 1..9, onClick = {
+                    Button(enabled = !busy && subject.length >= 2 && body.length >= 2 && (branchId.toIntOrNull() ?: -1) in 1..9, onClick = {
                         scope.launch {
                             busy = true
                             try {
