@@ -1,11 +1,42 @@
 import os
+import secrets
+from collections import defaultdict, deque
+from time import monotonic
 from typing import Literal
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
-app = FastAPI(title="REALITYX API", version="0.2.0")
+app = FastAPI(title="REALITYX API", version="0.3.0")
+
+# Single-process protection. Use a shared gateway/Redis limiter for multi-instance production.
+_rate_events: dict[str, deque[float]] = defaultdict(deque)
+RATE_LIMIT = int(os.getenv("RATE_LIMIT_PER_MINUTE", "30"))
+
+
+@app.middleware("http")
+async def protect_api(request: Request, call_next):
+    if request.url.path.startswith("/v1/"):
+        expected = os.getenv("API_ACCESS_TOKEN", "").strip()
+        if expected:
+            supplied = request.headers.get("authorization", "")
+            token = supplied[7:].strip() if supplied.lower().startswith("bearer ") else ""
+            if not token or not secrets.compare_digest(token, expected):
+                from fastapi.responses import JSONResponse
+                return JSONResponse(status_code=401, content={"detail": "توکن دسترسی معتبر نیست."})
+
+        client_ip = request.client.host if request.client else "unknown"
+        now = monotonic()
+        events = _rate_events[client_ip]
+        while events and now - events[0] >= 60:
+            events.popleft()
+        if len(events) >= RATE_LIMIT:
+            from fastapi.responses import JSONResponse
+            return JSONResponse(status_code=429, content={"detail": "تعداد درخواست‌ها زیاد است؛ کمی بعد دوباره تلاش کنید."})
+        events.append(now)
+
+    return await call_next(request)
 
 
 class AgentDefinition(BaseModel):
@@ -14,6 +45,7 @@ class AgentDefinition(BaseModel):
     description: str
 
 
+# Add new specialist agents here; the API exposes this registry to Android.
 AGENTS: dict[str, dict[str, str]] = {
     "general": {
         "name": "دستیار عمومی",
@@ -51,6 +83,7 @@ async def health():
         "status": "ok",
         "service": "realityx-api",
         "llm_configured": bool(os.getenv("LLM_API_KEY")),
+        "access_token_required": bool(os.getenv("API_ACCESS_TOKEN")),
     }
 
 
@@ -107,7 +140,6 @@ async def chat(payload: ChatRequest):
     except httpx.TimeoutException:
         raise HTTPException(status_code=504, detail="زمان پاسخ موتور هوش مصنوعی تمام شد.")
     except httpx.HTTPStatusError as exc:
-        # Do not expose provider response bodies, which may contain sensitive details.
         raise HTTPException(status_code=502, detail=f"خطای موتور هوش مصنوعی ({exc.response.status_code}).")
     except (httpx.HTTPError, KeyError, IndexError, ValueError):
         raise HTTPException(status_code=502, detail="پاسخ معتبر از موتور هوش مصنوعی دریافت نشد.")
