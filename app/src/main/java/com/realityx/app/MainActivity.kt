@@ -1583,6 +1583,7 @@ private fun CommunicationsScreen(
     var messages by remember { mutableStateOf(org.json.JSONArray()) }
     var notifications by remember { mutableStateOf(org.json.JSONArray()) }
     var announcements by remember { mutableStateOf(org.json.JSONArray()) }
+    var announcementAudit by remember { mutableStateOf(JSONObject()) }
     var staffUsers by remember { mutableStateOf(org.json.JSONArray()) }
     var unread by remember { mutableIntStateOf(0) }
     var subject by remember { mutableStateOf("") }
@@ -1910,6 +1911,28 @@ private fun CommunicationsScreen(
                     if (isOwner) {
                         Text(if (a.optBoolean("direct")) "پیام اختصاصی ارسال‌شده" else "ابلاغیه منتشرشده",
                             color = MaterialTheme.colorScheme.secondary)
+                        OutlinedButton(enabled = !busy, onClick = {
+                            scope.launch {
+                                try {
+                                    val audit = withContext(Dispatchers.IO) {
+                                        apiRequest(apiUrl, "/v1/announcements/\${a.optInt("id")}/status",
+                                            accessToken = token)
+                                    }
+                                    announcementAudit = audit
+                                } catch (e: Exception) { status = e.message ?: "گزارش تأیید ابلاغیه دریافت نشد." }
+                            }
+                        }) { Text("وضعیت دریافت و تأیید") }
+                        if (announcementAudit.optInt("announcement_id") == a.optInt("id")) {
+                            Text("تأییدشده: \${announcementAudit.optInt("acknowledged_count")} از \${announcementAudit.optInt("recipient_count")} • در انتظار: \${announcementAudit.optInt("pending_count")}",
+                                color = MaterialTheme.colorScheme.secondary)
+                            val deliveries = announcementAudit.optJSONArray("deliveries") ?: org.json.JSONArray()
+                            for (j in 0 until deliveries.length()) {
+                                val delivery = deliveries.optJSONObject(j) ?: continue
+                                Text("\${delivery.optString("username")} • \${delivery.optString("branch_names")} • " +
+                                    if (delivery.optBoolean("acknowledged")) "تأیید کرده" else "در انتظار تأیید",
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
                     } else if (!a.optBoolean("acknowledged")) {
                         TextButton(onClick = {
                             scope.launch {
