@@ -886,16 +886,16 @@ private fun CommunicationsScreen(
                         scope.launch {
                             busy = true
                             try {
+                                val selectedBranches = if (announcementTargets == listOf(0)) (1..9).toList() else announcementTargets
                                 withContext(Dispatchers.IO) {
-                                    announcementTargets.forEach { target ->
-                                        apiRequest(apiUrl, "/v1/announcements", "POST", token,
-                                            JSONObject().put("title", announcementTitle).put("body", announcementBody)
-                                                .put("branch_id", if (target == 0) JSONObject.NULL else target))
-                                    }
+                                    val branchArray = org.json.JSONArray()
+                                    selectedBranches.forEach { branchArray.put(it) }
+                                    apiRequest(apiUrl, "/v1/announcements/bulk", "POST", token,
+                                        JSONObject().put("title", announcementTitle).put("body", announcementBody)
+                                            .put("branch_ids", branchArray))
                                 }
                                 announcementTitle = ""; announcementBody = ""
-                                status = if (announcementTargets == listOf(0)) "ابلاغیه برای همه ۹ شعبه ثبت شد"
-                                    else "ابلاغیه برای " + announcementTargets.size + " شعبه ثبت شد"
+                                status = "ابلاغیه به‌صورت یکپارچه برای " + selectedBranches.size + " شعبه ثبت شد"
                                 refresh()
                             } catch (e: Exception) { status = e.message ?: "ثبت ابلاغیه ناموفق بود" }
                             finally { busy = false }
