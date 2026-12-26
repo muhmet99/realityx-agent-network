@@ -1,4 +1,5 @@
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 from io import BytesIO
 
 from fastapi.testclient import TestClient
@@ -65,7 +66,7 @@ def test_financial_export_cash_reconciliation_repairs_and_attendance():
         assert client.post(f"/v1/cash-sessions/{session_id}/close", headers=owner_headers,
                            json={"counted_balance_toman": 615000}).status_code == 409
 
-        report_params = {"start_date": date.today().isoformat(),
+        report_params = {"start_date": datetime.now(ZoneInfo('Asia/Tehran')).date().isoformat(),
                          "end_date": date.today().isoformat(), "branch_id": 1}
         report = client.get("/v1/reports/profit-loss", headers=owner_headers,
                             params=report_params)
