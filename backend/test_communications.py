@@ -14,6 +14,7 @@ def test_communications_routes_are_registered():
         assert "/v1/manager-contact" in paths
         assert "/v1/reports/profit-loss.xlsx" in paths
         assert "/v1/announcements/{announcement_id}/ack" in paths
+        assert "/v1/announcements/{announcement_id}/status" in paths
         assert "/v1/notifications" in paths
         assert "/v1/notifications/{notification_id}/read" in paths
 
