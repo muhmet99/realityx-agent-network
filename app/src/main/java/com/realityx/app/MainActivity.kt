@@ -32,7 +32,7 @@ import java.time.LocalDate
 
 private enum class MainTab(val title: String, val symbol: String) {
     HOME("خانه", "⌂"), BRANCHES("شعب", "▦"), OPERATIONS("عملیات", "＋"),
-    REPORTS("گزارش", "▤"), ACCOUNT("حساب", "◉")
+    COMMUNICATIONS("پیام‌ها", "✉"), REPORTS("گزارش", "▤"), ACCOUNT("حساب", "◉")
 }
 private data class BranchUi(val number: Int, val title: String, val subtitle: String)
 private fun String.normalizedDigits(): String = map { ch ->
@@ -170,6 +170,7 @@ private fun MahdyarApp(context: Context) {
                             }
                         })
                     MainTab.BRANCHES -> BranchesScreen(padding, branches)
+                    MainTab.COMMUNICATIONS -> CommunicationsScreen(padding, apiUrl, token, signedInUser.optString("role"), branches)
                     MainTab.OPERATIONS -> OperationsScreen(padding, apiUrl, token, branches, signedInUser.optString("role")) {
                         scope.launch {
                             try {
@@ -699,5 +700,194 @@ private fun ScreenHeading(title: String, subtitle: String) {
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+
+@Composable
+private fun CommunicationsScreen(
+    padding: PaddingValues, apiUrl: String, token: String, role: String, branches: List<BranchUi>
+) {
+    val scope = rememberCoroutineScope()
+    var messages by remember { mutableStateOf(org.json.JSONArray()) }
+    var notifications by remember { mutableStateOf(org.json.JSONArray()) }
+    var announcements by remember { mutableStateOf(org.json.JSONArray()) }
+    var unread by remember { mutableIntStateOf(0) }
+    var subject by remember { mutableStateOf("") }
+    var body by remember { mutableStateOf("") }
+    var branchId by remember { mutableStateOf(branches.firstOrNull()?.number?.toString() ?: "1") }
+    var announcementTitle by remember { mutableStateOf("") }
+    var announcementBody by remember { mutableStateOf("") }
+    var announcementBranch by remember { mutableStateOf("0") }
+    var status by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val isOwner = role == "owner"
+
+    fun refresh() {
+        scope.launch {
+            busy = true
+            try {
+                val data = withContext(Dispatchers.IO) {
+                    val m = apiRequest(apiUrl, "/v1/internal/messages", accessToken = token)
+                    val a = apiRequest(apiUrl, "/v1/announcements", accessToken = token)
+                    val n = if (isOwner) apiRequest(apiUrl, "/v1/notifications", accessToken = token) else JSONObject()
+                    Triple(m, a, n)
+                }
+                messages = data.first.optJSONArray("messages") ?: org.json.JSONArray()
+                announcements = data.second.optJSONArray("announcements") ?: org.json.JSONArray()
+                notifications = data.third.optJSONArray("notifications") ?: org.json.JSONArray()
+                unread = data.third.optInt("unread_count")
+                status = "اطلاعات به‌روز شد"
+            } catch (e: Exception) { status = e.message ?: "دریافت اطلاعات ناموفق بود" }
+            finally { busy = false }
+        }
+    }
+
+    LaunchedEffect(token) { refresh() }
+
+    Column(
+        Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(if (isOwner) "مرکز ارتباطات مدیریت" else "صندوق پیام و ابلاغیه‌ها",
+                    style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text(if (isOwner) "پیام‌های کارکنان و ابلاغیه‌های ۹ شعبه" else "ارتباط مستقیم با مدیریت مجموعه",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            TextButton(onClick = { refresh() }, enabled = !busy) { Text("به‌روزرسانی") }
+        }
+        if (status.isNotBlank()) Text(status, color = MaterialTheme.colorScheme.secondary)
+
+        if (isOwner) {
+            Card {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("اعلان‌های جدید کارکنان  •  $unread خوانده‌نشده", fontWeight = FontWeight.Bold)
+                    if (notifications.length() == 0) Text("اعلان جدیدی وجود ندارد.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    for (i in 0 until notifications.length()) {
+                        val n = notifications.optJSONObject(i) ?: continue
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text(n.optString("title"), fontWeight = FontWeight.SemiBold)
+                                Text("شعبه ${n.optInt("branch_id")}  •  پیام شماره ${n.optInt("message_id")}")
+                                Text(n.optString("body"))
+                                if (!n.optBoolean("is_read")) {
+                                    TextButton(onClick = {
+                                        scope.launch {
+                                            try {
+                                                withContext(Dispatchers.IO) { apiRequest(apiUrl, "/v1/notifications/${n.optInt("id")}/read", "POST", token, JSONObject()) }
+                                                refresh()
+                                            } catch (e: Exception) { status = e.message ?: "خطا" }
+                                        }
+                                    }) { Text("علامت‌گذاری به‌عنوان خوانده‌شده") }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Card {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("صدور ابلاغیه", fontWeight = FontWeight.Bold)
+                    OutlinedTextField(announcementTitle, { announcementTitle = it }, label = { Text("عنوان ابلاغیه") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(announcementBody, { announcementBody = it }, label = { Text("متن ابلاغیه") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
+                    OutlinedTextField(announcementBranch, { announcementBranch = it.normalizedDigits() }, label = { Text("شماره شعبه؛ صفر = همه ۹ شعبه") }, modifier = Modifier.fillMaxWidth())
+                    Button(enabled = !busy && announcementTitle.length >= 2 && announcementBody.length >= 2 &&
+                        (announcementBranch.toIntOrNull() in 0..9), onClick = {
+                        scope.launch {
+                            busy = true
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    apiRequest(apiUrl, "/v1/announcements", "POST", token,
+                                        JSONObject().put("title", announcementTitle).put("body", announcementBody)
+                                            .put("branch_id", announcementBranch.toInt().let { if (it == 0) JSONObject.NULL else it }))
+                                }
+                                announcementTitle = ""; announcementBody = ""; status = "ابلاغیه ثبت شد"; refresh()
+                            } catch (e: Exception) { status = e.message ?: "ثبت ابلاغیه ناموفق بود" }
+                            finally { busy = false }
+                        }
+                    }) { Text("ارسال ابلاغیه") }
+                }
+            }
+        } else {
+            Card {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("ارسال پیام به مدیریت", fontWeight = FontWeight.Bold)
+                    OutlinedTextField(branchId, { branchId = it.normalizedDigits() }, label = { Text("شماره شعبه شما") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(subject, { subject = it }, label = { Text("موضوع پیام") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(body, { body = it }, label = { Text("متن پیام") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
+                    Button(enabled = !busy && subject.length >= 2 && body.length >= 2 && branchId.toIntOrNull() in 1..9, onClick = {
+                        scope.launch {
+                            busy = true
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    apiRequest(apiUrl, "/v1/internal/messages", "POST", token,
+                                        JSONObject().put("branch_id", branchId.toInt()).put("subject", subject).put("body", body))
+                                }
+                                subject = ""; body = ""; status = "پیام شما برای مدیریت ارسال شد"; refresh()
+                            } catch (e: Exception) { status = e.message ?: "ارسال پیام ناموفق بود" }
+                            finally { busy = false }
+                        }
+                    }) { Text("ارسال پیام") }
+                }
+            }
+        }
+
+        Card {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (isOwner) "پیام‌های دریافتی کارکنان" else "پیام‌های من و پاسخ مدیریت",
+                    fontWeight = FontWeight.Bold)
+                if (messages.length() == 0) Text("پیامی ثبت نشده است.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                for (i in 0 until messages.length()) {
+                    val m = messages.optJSONObject(i) ?: continue
+                    Divider()
+                    Text(m.optString("subject"), fontWeight = FontWeight.SemiBold)
+                    Text("شعبه ${m.optInt("branch_id")}  •  ${m.optString("status")}")
+                    Text(m.optString("body"))
+                    if (m.optString("reply").isNotBlank()) {
+                        Text("پاسخ مدیریت: ${m.optString("reply")}", color = MaterialTheme.colorScheme.secondary)
+                    }
+                    if (isOwner && m.optString("status") != "answered") {
+                        var replyDraft by remember(m.optInt("id")) { mutableStateOf("") }
+                        OutlinedTextField(replyDraft, { replyDraft = it }, label = { Text("پاسخ به کارمند") }, modifier = Modifier.fillMaxWidth())
+                        TextButton(enabled = replyDraft.length >= 2, onClick = {
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        apiRequest(apiUrl, "/v1/internal/messages/${m.optInt("id")}/reply", "POST", token,
+                                            JSONObject().put("reply", replyDraft))
+                                    }
+                                    refresh()
+                                } catch (e: Exception) { status = e.message ?: "ثبت پاسخ ناموفق بود" }
+                            }
+                        }) { Text("ثبت پاسخ") }
+                    }
+                }
+            }
+        }
+
+        Card {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("ابلاغیه‌های مدیریت", fontWeight = FontWeight.Bold)
+                if (announcements.length() == 0) Text("ابلاغیه‌ای وجود ندارد.")
+                for (i in 0 until announcements.length()) {
+                    val a = announcements.optJSONObject(i) ?: continue
+                    Divider()
+                    Text(a.optString("title"), fontWeight = FontWeight.SemiBold)
+                    Text(a.optString("body"))
+                    if (!a.optBoolean("acknowledged")) {
+                        TextButton(onClick = {
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) { apiRequest(apiUrl, "/v1/announcements/${a.optInt("id")}/ack", "POST", token, JSONObject()) }
+                                    refresh()
+                                } catch (e: Exception) { status = e.message ?: "ثبت تأیید ناموفق بود" }
+                            }
+                        }) { Text("تأیید دریافت ابلاغیه") }
+                    } else Text("دریافت تأیید شده است", color = MaterialTheme.colorScheme.secondary)
+                }
+            }
+        }
     }
 }
