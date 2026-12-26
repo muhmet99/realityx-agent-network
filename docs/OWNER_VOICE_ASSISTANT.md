@@ -129,3 +129,13 @@ The owner explicitly requires all purchases to be payable in Iranian toman via I
 - **PBX.IM Iran** advertises virtual Iranian numbers and SIP/voice features, but a toman/Shaparak payment path was not verified. Do not select it under the IRR-only requirement until the provider confirms Iranian bank payment and actual number availability. Source: https://www.pbx.im/services/virtual-phone-numbers/ir .
 
 Recommended next purchase path: open a free Telobal account, check live inventory for the lowest monthly DID whose coverage can be called from the owner's actual mobile carrier, then ask sales to confirm in writing (a) payment and invoices in toman via Shetab, (b) inbound SIP registration or customer SIP URI delivery to the MAHDYAR SBC, (c) TLS/SRTP or secure SBC compatibility with OpenAI SIP, (d) caller ID preservation, (e) all activation, monthly, and inbound minute fees. Telobal's published FAQ lists a sample international transfer rate of USD 0.25/min to Iran, rounded up by minute; do not enable PSTN call forwarding to a mobile without checking costs. Prefer direct SIP routing, not PSTN forwarding. No number has been purchased or assigned yet.
+
+
+## Keypad PIN gate (implemented; deployment secret still required)
+The voice webhook now requires `VOICE_OWNER_PIN_HASH` to be configured before accepting an allowlisted call. The caller must enter a 6–12 digit PIN using the telephone keypad and press `#`. Press `*` clears the current entry. The sideband reads SIP DTMF events, compares the entered PIN against an Argon2 hash, and never logs or stores the raw PIN. Three failed attempts or a 60-second timeout end the call. A successful PIN is recorded as an authenticated call, but **does not yet unlock branch data or administrative tools**; those remain disabled until their server-side tool authorization and approval flow is implemented.
+
+Generate a hash on a trusted machine or in a secure one-off shell using the backend's installed Passlib/Argon2 dependency:
+```bash
+python -c "from passlib.context import CryptContext; import getpass; print(CryptContext(schemes=['argon2']).hash(getpass.getpass('New voice PIN: ')))"
+```
+Copy only the resulting hash into the backend host's Secret Manager as `VOICE_OWNER_PIN_HASH`. Do not send the PIN or hash in chat, GitHub issues, source files, or logs. Also configure `OPENAI_API_KEY`, `OPENAI_WEBHOOK_SECRET`, and `VOICE_OWNER_ALLOWLIST`. The current CI tests the PIN validation helper; it does not prove a real carrier/SIP call or keypad DTMF path.
