@@ -19,6 +19,7 @@ from equipment import router as equipment_router
 from cash_sessions import router as cash_sessions_router
 from communications import router as communications_router
 from attendance import router as attendance_router
+from voice_gateway import router as voice_router
 
 app = FastAPI(title="MAHDYAR API", version="0.5.0")
 app.include_router(auth_router)
@@ -30,6 +31,7 @@ app.include_router(equipment_router)
 app.include_router(cash_sessions_router)
 app.include_router(communications_router)
 app.include_router(attendance_router)
+app.include_router(voice_router)
 
 _rate_events: dict[str, deque[float]] = defaultdict(deque)
 RATE_LIMIT = int(os.getenv("RATE_LIMIT_PER_MINUTE", "30"))
