@@ -1,9 +1,13 @@
 package com.realityx.app
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -28,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
@@ -86,6 +91,27 @@ private fun apiRequest(baseUrl: String, path: String, method: String = "GET",
     } finally { connection.disconnect() }
 }
 
+
+
+private fun apiDownload(baseUrl: String, path: String, accessToken: String): ByteArray {
+    val connection = (URL(baseUrl.trimEnd('/') + path).openConnection() as HttpURLConnection).apply {
+        requestMethod = "GET"
+        connectTimeout = 12_000
+        readTimeout = 30_000
+        setRequestProperty("Accept", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        setRequestProperty("Authorization", "Bearer $accessToken")
+    }
+    try {
+        val code = connection.responseCode
+        if (code !in 200..299) {
+            val response = connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            val detail = try { JSONObject(response).optString("detail") } catch (_: Exception) { "" }
+            throw IllegalStateException(detail.ifBlank { "دریافت فایل ناموفق بود ($code)" })
+        }
+        return connection.inputStream.use { it.readBytes() }
+    } finally { connection.disconnect() }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MahdyarApp(context: Context) {
@@ -121,10 +147,17 @@ private fun MahdyarApp(context: Context) {
     )) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
             if (showIntro) {
-                MahdyarIntro {
-                    showIntro = false
-                    if (apiUrl.isBlank()) settingsOpen = true else loginOpen = true
-                }
+                MahdyarIntro(
+                    onFinished = {
+                        showIntro = false
+                        if (apiUrl.isBlank()) settingsOpen = true else loginOpen = true
+                    },
+                    onSettings = {
+                        showIntro = false
+                        urlDraft = apiUrl
+                        settingsOpen = true
+                    }
+                )
             } else {
             Scaffold(
                 containerColor = MaterialTheme.colorScheme.background,
@@ -338,12 +371,10 @@ private fun MahdyarApp(context: Context) {
 
 
 @Composable
-private fun MahdyarIntro(onFinished: () -> Unit) {
+private fun MahdyarIntro(onFinished: () -> Unit, onSettings: () -> Unit) {
     val reveal = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         reveal.animateTo(1f, animationSpec = tween(1150, easing = FastOutSlowInEasing))
-        delay(650)
-        onFinished()
     }
     val progress = reveal.value
     val gold = Color(0xFFD8B875)
@@ -387,6 +418,13 @@ private fun MahdyarIntro(onFinished: () -> Unit) {
             Spacer(Modifier.height(16.dp))
             Box(Modifier.width(54.dp).height(2.dp).background(gold.copy(alpha = 0.7f), RoundedCornerShape(2.dp))
                 .graphicsLayer { scaleX = progress })
+            Spacer(Modifier.height(10.dp))
+            Button(onClick = onFinished, modifier = Modifier.fillMaxWidth(0.72f)) {
+                Text("ورود به پنل مهدیار")
+            }
+            OutlinedButton(onClick = onSettings, modifier = Modifier.fillMaxWidth(0.72f)) {
+                Text("تنظیم اتصال سرور")
+            }
         }
     }
 }
