@@ -37,3 +37,22 @@ Create an OpenAI project webhook subscribed to `live.transport.incoming` and poi
 5. Test from the owner's actual phone; test rejection from a non-allowlisted phone.
 6. Implement and test a second authentication factor before connecting private branch/financial data or any mutating tools.
 7. Implement one audited voice tool at a time, with explicit spoken confirmation for sensitive actions.
+
+
+## Iran-specific number procurement decision (2026-12-26)
+The requested deployment target is an Iranian dedicated number (+98), unless the owner later changes the country. Do not buy an international DID merely because its provider can terminate calls to Iran: an outbound route to Iran is not an Iranian inbound DID.
+
+### Provider screening result
+- DIDWW publishes an Iran country page and documents a technically compatible OpenAI inbound SIP integration (TLS signaling, SRTP SDES, and OpenAI webhook handling). However, its Iran page currently marks **Local SIP Trunking as Not available** and lists International A-Z termination as available. Therefore DIDWW is **not approved as the source of a new Iranian +98 inbound number** on the evidence currently published. Re-check directly with sales before reconsidering it.
+- A practical Iran-first route is to obtain a new inbound +98 DID/SIP trunk from a locally licensed operator/provider, then terminate that trunk on a hardened cloud SBC (for example, Asterisk/FreeSWITCH) and have the SBC originate the secured TLS/SRTP SIP leg to OpenAI. This bridge is conditional: the carrier must allow delivery to the SBC and preserve the caller number; the SBC must negotiate TLS and SRTP with OpenAI. No Iranian carrier has yet been confirmed to meet these requirements end-to-end.
+
+### Questions to send every Iranian provider before payment
+1. Can you issue a new inbound +98 number (state city/area code and whether it is fixed, national, or toll-free) in the customer's legal name?
+2. Can calls to that number be delivered to a customer-controlled public SIP SBC by static IP allowlisting or authenticated SIP?
+3. Is the caller's original number delivered in E.164 format in the SIP From/P-Asserted-Identity headers, without rewriting it to the trunk number?
+4. Are G.711 A-law/µ-law and telephone-event DTMF supported? What are the concurrent-channel limits and inbound per-minute/monthly charges?
+5. Can the provider supply SIP over TLS and SRTP directly? If not, will it deliver to our SBC over its supported private/IP interconnect so the SBC can secure the onward OpenAI leg?
+6. Are there geographic, registration, legal-entity, or in-person network requirements? What documents, activation time, monthly minimum, setup fee, and cancellation terms apply?
+
+### Go/no-go rule
+Do not pay until the provider confirms in writing: (a) a new inbound Iranian number is actually allocatable, (b) inbound SIP delivery is permitted, (c) caller ID is preserved, and (d) either direct TLS/SRTP to OpenAI or a workable SBC interconnect is supported. Ask for a short test DID or a reversible trial where possible. Do not send SIP passwords or API secrets in chat; enter them only in the relevant provider portal and the backend host's Secret Manager.
