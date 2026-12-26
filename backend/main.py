@@ -122,7 +122,7 @@ async def chat(payload: ChatRequest, user: User = Depends(current_user), db: Ses
         if user.role not in {"owner", "branch_manager", "accountant"}:
             raise HTTPException(status_code=403, detail="دسترسی به گزارش مالی برای نقش شما مجاز نیست.")
         import re
-        match = re.search(r"شعبه\\s*(\\d+)", normalized)
+        match = re.search(r"شعبه\s*(\d+)", normalized)
         allowed = permitted_branch_ids(user)
         if match:
             requested_branch = int(match.group(1))
