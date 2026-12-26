@@ -415,6 +415,11 @@ def export_profit_loss_excel(
     db: Session = Depends(get_db),
 ):
     report = profit_loss_report(start_date, end_date, branch_id, user, db)
+    start_local = datetime.combine(start_date, time.min, tzinfo=ZoneInfo("Asia/Tehran"))
+    end_exclusive_local = datetime.combine(end_date + timedelta(days=1), time.min,
+                                           tzinfo=ZoneInfo("Asia/Tehran"))
+    start_utc = start_local.astimezone(timezone.utc)
+    end_utc = end_exclusive_local.astimezone(timezone.utc)
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "گزارش مالی"
