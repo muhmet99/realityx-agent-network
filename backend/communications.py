@@ -47,6 +47,14 @@ class Announcement(Base):
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class ManagerContact(Base):
+    __tablename__ = "manager_contact"
+    id: Mapped[int] = mapped_column(primary_key=True, default=1)
+    phone_number: Mapped[str] = mapped_column(String(32), default="")
+    updated_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
 class AnnouncementRecipient(Base):
     __tablename__ = "announcement_recipients"
     __table_args__ = (UniqueConstraint("announcement_id", "user_id", name="uq_announcement_recipient"),)
@@ -70,6 +78,10 @@ class MessageInput(BaseModel):
     body: str = Field(min_length=2, max_length=10000)
 
 
+class ManagerContactInput(BaseModel):
+    phone_number: str = Field(min_length=8, max_length=20, pattern=r"^\+?[0-9]{8,15}$")
+
+
 class DirectAnnouncementInput(BaseModel):
     user_id: str = Field(min_length=1, max_length=36)
     title: str = Field(min_length=2, max_length=180)
@@ -89,6 +101,29 @@ class BulkAnnouncementInput(BaseModel):
     branch_ids: list[int] = Field(min_length=1, max_length=9)
     title: str = Field(min_length=2, max_length=180)
     body: str = Field(min_length=2, max_length=10000)
+
+
+@router.get("/manager-contact")
+def get_manager_contact(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    row = db.get(ManagerContact, 1)
+    return {"phone_number": row.phone_number if row else ""}
+
+
+@router.put("/manager-contact")
+def set_manager_contact(data: ManagerContactInput, user: User = Depends(current_user),
+                        db: Session = Depends(get_db)):
+    if user.role != "owner":
+        raise HTTPException(status_code=403, detail="تنظیم شماره مدیریت فقط برای مدیر اصلی مجاز است.")
+    row = db.get(ManagerContact, 1)
+    if row is None:
+        row = ManagerContact(id=1, phone_number=data.phone_number, updated_by=user.id)
+        db.add(row)
+    else:
+        row.phone_number = data.phone_number
+        row.updated_by = user.id
+        row.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"phone_number": row.phone_number, "status": "saved"}
 
 
 @router.post("/internal/messages", status_code=201)
