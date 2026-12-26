@@ -1089,7 +1089,10 @@ private fun AttendancePanel(apiUrl: String, token: String, branchText: String, r
         scope.launch {
             try {
                 history = withContext(Dispatchers.IO) {
-                    apiRequest(apiUrl, "/v1/attendance/me?branch_id=" + branch, accessToken = token)
+                    val endpoint = if (role in setOf("owner", "branch_manager"))
+                        "/v1/attendance/summary?branch_id=" + branch
+                    else "/v1/attendance/me?branch_id=" + branch
+                    apiRequest(apiUrl, endpoint, accessToken = token)
                         .optJSONArray("events") ?: org.json.JSONArray()
                 }
             } catch (e: Exception) { message = e.message ?: "دریافت سابقه حضور ناموفق بود." }
@@ -1194,7 +1197,9 @@ private fun AttendancePanel(apiUrl: String, token: String, branchText: String, r
             for (i in 0 until history.length()) {
                 val item = history.optJSONObject(i) ?: continue
                 Text((if (item.optString("event_type") == "check_in") "ورود" else "خروج") +
-                    " • " + item.optString("server_time") + " • فاصله تا مرکز: " +
+                    " • " + item.optString("username", "سوابق من") +
+                    " • " + item.optString("branch_name", "شعبه " + item.optInt("branch_id")) +
+                    " • " + item.optString("server_time") + " • فاصله: " +
                     item.optDouble("distance_m").toInt() + " متر")
             }
         }
