@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import Boolean, DateTime, ForeignKey, String, Table, Column, create_engine, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 
-DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./mahd yar.db".replace(" ", ""))
+DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./mahdyar.db")
 JWT_SECRET = os.getenv("JWT_SECRET", "")
 if not JWT_SECRET:
     if os.getenv("APP_ENV", "development").lower() == "production":
@@ -182,6 +182,12 @@ def deactivate_user(user_id: str, owner: User = Depends(require_owner), db: Sess
 
 def initialize_auth():
     Base.metadata.create_all(bind=engine)
+    with SessionLocal() as db:
+        for index in range(1, 10):
+            branch_name = f"شعبه {index}"
+            if not db.scalar(select(Branch).where(Branch.name == branch_name)):
+                db.add(Branch(name=branch_name))
+        db.commit()
     owner_username = os.getenv("OWNER_USERNAME", "").strip()
     owner_password = os.getenv("OWNER_PASSWORD", "")
     if owner_username and owner_password:
