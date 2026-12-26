@@ -5,16 +5,19 @@ Caller ID is not strong authentication; sensitive owner actions remain disabled
 until a separate spoken/PIN verification and audited tool authorization flow is
 configured.
 """
+import asyncio
 import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import time
 from datetime import datetime, timezone
 
 import httpx
+import websockets
 from fastapi import APIRouter, HTTPException, Request
 from sqlalchemy import DateTime, String
 from sqlalchemy.orm import Mapped, mapped_column
@@ -22,6 +25,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 from auth import Base, SessionLocal
 
 router = APIRouter(tags=["owner voice"])
+logger = logging.getLogger(__name__)
+
 
 class VoiceCallAudit(Base):
     __tablename__ = "voice_call_audit"
@@ -32,6 +37,44 @@ class VoiceCallAudit(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )
+
+async def _monitor_live_session(session_id: str, event_id: str, api_key: str) -> None:
+    """Attach the backend to the accepted call and observe lifecycle events.
+
+    Business tools are intentionally not registered yet. This sideband keeps
+    credentials server-side and does not persist audio or transcript content.
+    """
+    uri = f"wss://api.openai.com/v1/live/sessions/{session_id}/attach"
+    try:
+        async with websockets.connect(
+            uri,
+            additional_headers={"Authorization": f"Bearer {api_key}"},
+            ping_interval=20,
+            ping_timeout=20,
+            close_timeout=5,
+            max_size=2 * 1024 * 1024,
+        ) as socket:
+            async for raw_message in socket:
+                try:
+                    event = json.loads(raw_message)
+                except (TypeError, ValueError):
+                    logger.warning("Ignoring malformed Live sideband event")
+                    continue
+                event_type = event.get("type") if isinstance(event, dict) else None
+                if event_type == "session.closed":
+                    with SessionLocal() as db:
+                        row = db.get(VoiceCallAudit, event_id)
+                        if row:
+                            row.status = "closed"
+                            db.commit()
+                    return
+                if event_type == "error":
+                    logger.warning("Live sideband reported an error for call %s", event_id)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.exception("Could not maintain Live sideband for call %s", event_id)
+
 
 def _allowed_callers() -> set[str]:
     return {
@@ -160,4 +203,7 @@ async def incoming_owner_voice_call(request: Request):
             if row:
                 row.status = "accepted"
                 db.commit()
+        # Attach immediately so server-side controls can observe the call.
+        # No private business tools are exposed until PIN authorization exists.
+        asyncio.create_task(_monitor_live_session(session_id, event_id, api_key))
     return {"status": "accepted"}
