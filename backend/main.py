@@ -1,4 +1,7 @@
 import os
+import json
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from collections import defaultdict, deque
 from time import monotonic
 from pathlib import Path
@@ -10,7 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
-from auth import router as auth_router, current_user, initialize_auth, User, get_db
+from auth import router as auth_router, current_user, initialize_auth, User, Branch, get_db
 from agent_hub import router as agent_hub_router, AgentRecord, seed_builtin_agents, get_enabled_agent
 from daily_ayah import router as daily_ayah_router
 from business import router as business_router, Sale, Expense, CashMovement, permitted_branch_ids, require_branch, _today_start
@@ -111,7 +114,7 @@ async def chat(payload: ChatRequest, user: User = Depends(current_user), db: Ses
         if user.role not in {"owner", "branch_manager", "accountant"}:
             raise HTTPException(status_code=403, detail="دسترسی به گزارش مالی برای نقش شما مجاز نیست.")
         import re
-        match = re.search(r"شعبه\\s*(\\d+)", normalized)
+        match = re.search(r"شعبه\s*(\d+)", normalized)
         allowed = permitted_branch_ids(user)
         if match:
             requested_branch = int(match.group(1))
@@ -144,7 +147,7 @@ async def chat(payload: ChatRequest, user: User = Depends(current_user), db: Ses
             "هزینه_امروز_تومان": expenses, "شعب": rows
         }
         system_prompt += (
-            "\\nاطلاعات زیر مستقیماً از پایگاه داده مهدیار و فقط برای شعب مجاز این کاربر خوانده شده است. "
+            "\nاطلاعات زیر مستقیماً از پایگاه داده مهدیار و فقط برای شعب مجاز این کاربر خوانده شده است. "
             "فقط بر اساس این داده‌ها پاسخ بده؛ ارقام را حدس نزن و واحد همه مبالغ تومان است. "
             "داده‌ها: " + json.dumps(context, ensure_ascii=False)
         )
