@@ -1,0 +1,203 @@
+from datetime import datetime, timezone
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy import DateTime, ForeignKey, Integer, String, select, func
+from sqlalchemy.orm import Mapped, Session, mapped_column
+
+from auth import Base, Branch, User, current_user, get_db
+
+router = APIRouter(prefix="/v1", tags=["branch-operations"])
+
+
+class Sale(Base):
+    __tablename__ = "sales"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    branch_id: Mapped[int] = mapped_column(ForeignKey("branches.id"), index=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    amount_toman: Mapped[int] = mapped_column(Integer)
+    payment_method: Mapped[str] = mapped_column(String(12))
+    description: Mapped[str] = mapped_column(String(500), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
+
+
+class Expense(Base):
+    __tablename__ = "expenses"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    branch_id: Mapped[int] = mapped_column(ForeignKey("branches.id"), index=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    amount_toman: Mapped[int] = mapped_column(Integer)
+    payment_method: Mapped[str] = mapped_column(String(12))
+    category: Mapped[str] = mapped_column(String(80))
+    description: Mapped[str] = mapped_column(String(500), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
+
+
+class CashMovement(Base):
+    __tablename__ = "cash_movements"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    branch_id: Mapped[int] = mapped_column(ForeignKey("branches.id"), index=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    movement_type: Mapped[str] = mapped_column(String(12))
+    amount_toman: Mapped[int] = mapped_column(Integer)
+    description: Mapped[str] = mapped_column(String(500), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
+
+
+class SaleInput(BaseModel):
+    branch_id: int = Field(ge=1, le=9)
+    amount_toman: int = Field(gt=0, le=1_000_000_000_000)
+    payment_method: Literal["cash", "card"]
+    description: str = Field(default="", max_length=500)
+
+
+class ExpenseInput(BaseModel):
+    branch_id: int = Field(ge=1, le=9)
+    amount_toman: int = Field(gt=0, le=1_000_000_000_000)
+    payment_method: Literal["cash", "card"]
+    category: str = Field(min_length=2, max_length=80)
+    description: str = Field(default="", max_length=500)
+
+
+class CashMovementInput(BaseModel):
+    branch_id: int = Field(ge=1, le=9)
+    movement_type: Literal["deposit", "withdrawal"]
+    amount_toman: int = Field(gt=0, le=1_000_000_000_000)
+    description: str = Field(default="", max_length=500)
+
+
+def permitted_branch_ids(user: User) -> list[int] | None:
+    if user.role == "owner":
+        return None
+    return [branch.id for branch in user.branches]
+
+
+def require_branch(user: User, branch_id: int, db: Session) -> Branch:
+    branch = db.get(Branch, branch_id)
+    if branch is None:
+        raise HTTPException(status_code=404, detail="شعبه پیدا نشد.")
+    allowed = permitted_branch_ids(user)
+    if allowed is not None and branch_id not in allowed:
+        raise HTTPException(status_code=403, detail="به اطلاعات این شعبه دسترسی ندارید.")
+    return branch
+
+
+def _today_start() -> datetime:
+    now = datetime.now(timezone.utc)
+    return now.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+@router.get("/branches")
+def list_branches(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    query = select(Branch).order_by(Branch.id)
+    allowed = permitted_branch_ids(user)
+    if allowed is not None:
+        query = query.where(Branch.id.in_(allowed))
+    branches = db.scalars(query).all()
+    return {"branches": [{"id": b.id, "name": b.name} for b in branches]}
+
+
+@router.post("/sales", status_code=201)
+def create_sale(data: SaleInput, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_branch(user, data.branch_id, db)
+    sale = Sale(branch_id=data.branch_id, created_by=user.id, amount_toman=data.amount_toman,
+                payment_method=data.payment_method, description=data.description.strip())
+    db.add(sale)
+    db.commit()
+    db.refresh(sale)
+    return {"id": sale.id, "branch_id": sale.branch_id, "amount_toman": sale.amount_toman,
+            "payment_method": sale.payment_method, "created_at": sale.created_at.isoformat()}
+
+
+@router.post("/expenses", status_code=201)
+def create_expense(data: ExpenseInput, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_branch(user, data.branch_id, db)
+    if user.role not in {"owner", "branch_manager", "accountant"}:
+        raise HTTPException(status_code=403, detail="ثبت هزینه برای نقش شما مجاز نیست.")
+    expense = Expense(branch_id=data.branch_id, created_by=user.id, amount_toman=data.amount_toman,
+                      payment_method=data.payment_method, category=data.category.strip(),
+                      description=data.description.strip())
+    db.add(expense)
+    db.commit()
+    db.refresh(expense)
+    return {"id": expense.id, "branch_id": expense.branch_id, "amount_toman": expense.amount_toman,
+            "payment_method": expense.payment_method, "category": expense.category,
+            "created_at": expense.created_at.isoformat()}
+
+
+@router.post("/cash-movements", status_code=201)
+def create_cash_movement(data: CashMovementInput, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_branch(user, data.branch_id, db)
+    if user.role not in {"owner", "branch_manager", "accountant"}:
+        raise HTTPException(status_code=403, detail="ثبت واریز و برداشت برای نقش شما مجاز نیست.")
+    movement = CashMovement(branch_id=data.branch_id, created_by=user.id,
+                            movement_type=data.movement_type, amount_toman=data.amount_toman,
+                            description=data.description.strip())
+    db.add(movement)
+    db.commit()
+    db.refresh(movement)
+    return {"id": movement.id, "branch_id": movement.branch_id,
+            "movement_type": movement.movement_type, "amount_toman": movement.amount_toman,
+            "created_at": movement.created_at.isoformat()}
+
+
+@router.get("/dashboard")
+def dashboard(branch_id: int | None = Query(default=None, ge=1, le=9),
+              user: User = Depends(current_user), db: Session = Depends(get_db)):
+    allowed = permitted_branch_ids(user)
+    if branch_id is not None:
+        require_branch(user, branch_id, db)
+        branch_ids = [branch_id]
+    elif allowed is None:
+        branch_ids = [b.id for b in db.scalars(select(Branch)).all()]
+    else:
+        branch_ids = allowed
+    if not branch_ids:
+        return {"branch_count": 0, "sales_today_toman": 0, "cash_sales_today_toman": 0,
+                "card_sales_today_toman": 0, "expenses_today_toman": 0,
+                "cash_expenses_today_toman": 0, "cash_balance_toman": 0, "branches": []}
+
+    start = _today_start()
+    def total(model, *filters):
+        value = db.scalar(select(func.coalesce(func.sum(model.amount_toman), 0)).where(
+            model.branch_id.in_(branch_ids), *filters))
+        return int(value or 0)
+
+    sales_today = total(Sale, Sale.created_at >= start)
+    cash_sales = total(Sale, Sale.created_at >= start, Sale.payment_method == "cash")
+    card_sales = total(Sale, Sale.created_at >= start, Sale.payment_method == "card")
+    expenses_today = total(Expense, Expense.created_at >= start)
+    cash_expenses = total(Expense, Expense.created_at >= start, Expense.payment_method == "cash")
+    deposits = total(CashMovement, CashMovement.movement_type == "deposit")
+    withdrawals = total(CashMovement, CashMovement.movement_type == "withdrawal")
+    cash_sales_all = total(Sale, Sale.payment_method == "cash")
+    cash_expenses_all = total(Expense, Expense.payment_method == "cash")
+    cash_balance = cash_sales_all - cash_expenses_all + deposits - withdrawals
+
+    rows = []
+    for branch in db.scalars(select(Branch).where(Branch.id.in_(branch_ids)).order_by(Branch.id)).all():
+        branch_sales = int(db.scalar(select(func.coalesce(func.sum(Sale.amount_toman), 0)).where(
+            Sale.branch_id == branch.id, Sale.created_at >= start)) or 0)
+        rows.append({"id": branch.id, "name": branch.name, "sales_today_toman": branch_sales})
+    return {"branch_count": len(branch_ids), "sales_today_toman": sales_today,
+            "cash_sales_today_toman": cash_sales, "card_sales_today_toman": card_sales,
+            "expenses_today_toman": expenses_today, "cash_expenses_today_toman": cash_expenses,
+            "cash_balance_toman": cash_balance, "branches": rows}
+
+
+@router.get("/transactions")
+def list_transactions(branch_id: int = Query(ge=1, le=9), limit: int = Query(default=30, ge=1, le=100),
+                      user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_branch(user, branch_id, db)
+    sales = db.scalars(select(Sale).where(Sale.branch_id == branch_id).order_by(Sale.created_at.desc()).limit(limit)).all()
+    expenses = db.scalars(select(Expense).where(Expense.branch_id == branch_id).order_by(Expense.created_at.desc()).limit(limit)).all()
+    movements = db.scalars(select(CashMovement).where(CashMovement.branch_id == branch_id).order_by(CashMovement.created_at.desc()).limit(limit)).all()
+    items = ([{"type": "sale", "id": x.id, "amount_toman": x.amount_toman, "payment_method": x.payment_method,
+               "description": x.description, "created_at": x.created_at.isoformat()} for x in sales]
+             + [{"type": "expense", "id": x.id, "amount_toman": x.amount_toman, "payment_method": x.payment_method,
+                 "description": x.description, "created_at": x.created_at.isoformat()} for x in expenses]
+             + [{"type": x.movement_type, "id": x.id, "amount_toman": x.amount_toman,
+                 "description": x.description, "created_at": x.created_at.isoformat()} for x in movements])
+    items.sort(key=lambda x: x["created_at"], reverse=True)
+    return {"transactions": items[:limit]}
