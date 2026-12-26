@@ -31,13 +31,14 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private fun requestJson(baseUrl: String, path: String, body: JSONObject? = null): JSONObject {
+private fun requestJson(baseUrl: String, path: String, body: JSONObject? = null, accessToken: String = ""): JSONObject {
     val endpoint = URL(baseUrl.trimEnd('/') + path)
     val connection = (endpoint.openConnection() as HttpURLConnection).apply {
         requestMethod = if (body == null) "GET" else "POST"
         connectTimeout = 12_000
         readTimeout = 50_000
         setRequestProperty("Accept", "application/json")
+        if (accessToken.isNotBlank()) setRequestProperty("Authorization", "Bearer $accessToken")
         if (body != null) {
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
@@ -63,7 +64,9 @@ private fun requestJson(baseUrl: String, path: String, body: JSONObject? = null)
 private fun RealityXApp(context: Context) {
     val preferences = remember { context.getSharedPreferences("realityx", Context.MODE_PRIVATE) }
     var apiUrl by remember { mutableStateOf(preferences.getString("api_url", "") ?: "") }
+    var accessToken by remember { mutableStateOf(preferences.getString("api_token", "") ?: "") }
     var urlDraft by remember { mutableStateOf(apiUrl) }
+    var tokenDraft by remember { mutableStateOf(accessToken) }
     var showSettings by remember { mutableStateOf(apiUrl.isBlank()) }
     var input by remember { mutableStateOf("") }
     var selectedAgent by remember { mutableStateOf("general") }
@@ -77,7 +80,7 @@ private fun RealityXApp(context: Context) {
         if (apiUrl.startsWith("https://")) {
             runCatching {
                 withContext(Dispatchers.IO) {
-                    val response = requestJson(apiUrl, "/v1/agents")
+                    val response = requestJson(apiUrl, "/v1/agents", accessToken = accessToken)
                     val array = response.optJSONArray("agents") ?: JSONArray()
                     val loaded = (0 until array.length()).mapNotNull { i ->
                         val item = array.optJSONObject(i) ?: return@mapNotNull null
@@ -101,7 +104,7 @@ private fun RealityXApp(context: Context) {
                         }
                     },
                     actions = {
-                        TextButton(onClick = { urlDraft = apiUrl; showSettings = true }) { Text("تنظیمات") }
+                        TextButton(onClick = { urlDraft = apiUrl; tokenDraft = accessToken; showSettings = true }) { Text("تنظیمات") }
                     }
                 )
             },
@@ -131,7 +134,8 @@ private fun RealityXApp(context: Context) {
                                         requestJson(
                                             apiUrl,
                                             "/v1/chat",
-                                            JSONObject().put("message", message).put("agent_id", selectedAgent).put("language", "fa")
+                                            JSONObject().put("message", message).put("agent_id", selectedAgent).put("language", "fa"),
+                                            accessToken
                                         )
                                     }
                                     messages.add(ChatMessage(response.optString("reply", "پاسخ خالی از سرور دریافت شد."), false))
@@ -210,6 +214,13 @@ private fun RealityXApp(context: Context) {
                             label = { Text("آدرس سرور") },
                             singleLine = true
                         )
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = tokenDraft,
+                            onValueChange = { tokenDraft = it },
+                            label = { Text("توکن دسترسی (در صورت فعال بودن روی سرور)") },
+                            singleLine = true
+                        )
                     }
                 },
                 confirmButton = {
@@ -217,7 +228,8 @@ private fun RealityXApp(context: Context) {
                         val normalized = urlDraft.trim().trimEnd('/')
                         if (normalized.startsWith("https://")) {
                             apiUrl = normalized
-                            preferences.edit().putString("api_url", normalized).apply()
+                            accessToken = tokenDraft.trim()
+                            preferences.edit().putString("api_url", normalized).putString("api_token", accessToken).apply()
                             showSettings = false
                         } else {
                             status = "آدرس باید با https:// شروع شود"
