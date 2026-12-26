@@ -140,7 +140,9 @@ private fun VoiceAssistantScreen(
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) {
+        if (granted && speechRecognizer == null) {
+            status = "سرویس تشخیص گفتار روی گوشی در دسترس نیست."
+        } else if (granted) {
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fa-IR")
@@ -247,6 +249,8 @@ private fun VoiceAssistantScreen(
                     onClick = {
                         if (apiUrl.isBlank() || token.isBlank()) {
                             status = "ابتدا وارد حساب مهدیار شوید."
+                        } else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED && speechRecognizer == null) {
+                            status = "سرویس تشخیص گفتار روی گوشی در دسترس نیست."
                         } else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
