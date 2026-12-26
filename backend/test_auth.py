@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 import main
 
 
-def test_first_login_password_rotation_and_owner_session_controls():
+def test_first_login_password_rotation_and_owner_session_controls(monkeypatch):
     with TestClient(main.app) as client:
         login = client.post("/v1/auth/login", json={
             "username": "ci-owner",
@@ -96,6 +96,49 @@ def test_first_login_password_rotation_and_owner_session_controls():
         branch_report = report.json()["branches"][0]
         assert branch_report["branch_name"]
         assert branch_report["cash_net_movement_toman"] >= 140000
+
+        # Voice/chat financial answers must use live authorized DB totals.
+        captured = {}
+        class FakeResponse:
+            def raise_for_status(self):
+                return None
+            def json(self):
+                return {"choices": [{"message": {"content": "گزارش مالی امروز آماده است."}}]}
+        class FakeAsyncClient:
+            def __init__(self, *args, **kwargs):
+                pass
+            async def __aenter__(self):
+                return self
+            async def __aexit__(self, *args):
+                return False
+            async def post(self, url, json, headers):
+                captured["body"] = json
+                return FakeResponse()
+        monkeypatch.setenv("LLM_API_KEY", "ci-test-key")
+        monkeypatch.setattr(main.httpx, "AsyncClient", FakeAsyncClient)
+        voice_report = client.post("/v1/chat", headers=owner_headers, json={
+            "message": "گزارش فروش و هزینه و صندوق امروز شعبه ۱",
+            "agent_id": "general",
+            "language": "fa",
+        })
+        assert voice_report.status_code == 200
+        assert voice_report.json()["reply"] == "گزارش مالی امروز آماده است."
+        prompt = captured["body"]["messages"][0]["content"]
+        assert '"فروش_امروز_تومان": 200000' in prompt
+        assert '"فروش_نقدی_تومان": 125000' in prompt
+        assert '"فروش_کارتخوان_تومان": 75000' in prompt
+        assert '"هزینه_امروز_تومان": 35000' in prompt
+        assert '"واریز_صندوق_تومان": 50000' in prompt
+        assert '"برداشت_صندوق_تومان": 10000' in prompt
+        assert "شعبه" in prompt
+
+        # Staff must not access financial context through voice/chat.
+        denied_voice_report = client.post("/v1/chat", headers=staff_headers, json={
+            "message": "فروش امروز",
+            "agent_id": "general",
+            "language": "fa",
+        })
+        assert denied_voice_report.status_code == 403
 
         # Owner password reset must revoke the employee's existing session.
         reset = client.post(f"/v1/auth/users/{staff_id}/reset-password",
