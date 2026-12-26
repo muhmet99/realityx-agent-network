@@ -135,7 +135,7 @@ private fun MahdyarApp(context: Context) {
                 },
                 bottomBar = {
                     NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
-                        MainTab.values().forEach { tab ->
+                        MainTab.values().filter { signedInUser.optString("role") != "staff" || it != MainTab.REPORTS }.forEach { tab ->
                             NavigationBarItem(
                                 selected = selectedTab == tab,
                                 onClick = { selectedTab = tab },
@@ -154,7 +154,7 @@ private fun MahdyarApp(context: Context) {
                 }
             ) { padding ->
                 when (selectedTab) {
-                    MainTab.HOME -> HomeDashboard(padding, serverStatus, branches, dashboardData,
+                    MainTab.HOME -> HomeDashboard(padding, serverStatus, branches, dashboardData, signedInUser.optString("role"),
                         onOpenBranches = { selectedTab = MainTab.BRANCHES },
                         onOpenOperations = { selectedTab = MainTab.OPERATIONS },
                         onCheckConnection = {
@@ -317,7 +317,7 @@ private fun MahdyarApp(context: Context) {
 }
 
 @Composable
-private fun HomeDashboard(padding: PaddingValues, serverStatus: String, branches: List<BranchUi>, dashboard: JSONObject,
+private fun HomeDashboard(padding: PaddingValues, serverStatus: String, branches: List<BranchUi>, dashboard: JSONObject, role: String,
     onOpenBranches: () -> Unit, onOpenOperations: () -> Unit, onCheckConnection: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize().padding(padding),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 24.dp),
@@ -348,17 +348,19 @@ private fun HomeDashboard(padding: PaddingValues, serverStatus: String, branches
                 }
             }
         }
-        item { Text("خلاصه عملکرد", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                MetricCard("تعداد شعب", dashboard.optInt("branch_count", branches.size).toString(), "شعب مجاز حساب شما", Modifier.weight(1f))
-                MetricCard("فروش امروز", dashboard.optLong("sales_today_toman", 0L).toString(), "تومان؛ داده سرور", Modifier.weight(1f))
+        if (role != "staff") {
+            item { Text("خلاصه عملکرد", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    MetricCard("تعداد شعب", dashboard.optInt("branch_count", branches.size).toString(), "شعب مجاز حساب شما", Modifier.weight(1f))
+                    MetricCard("فروش امروز", dashboard.optLong("sales_today_toman", 0L).toString(), "تومان؛ داده سرور", Modifier.weight(1f))
+                }
             }
-        }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                MetricCard("موجودی صندوق", dashboard.optLong("cash_balance_toman", 0L).toString(), "تومان؛ مانده نقدی ثبت‌شده", Modifier.weight(1f))
-                MetricCard("هزینه امروز", dashboard.optLong("expenses_today_toman", 0L).toString(), "تومان؛ داده سرور", Modifier.weight(1f))
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    MetricCard("موجودی صندوق", dashboard.optLong("cash_balance_toman", 0L).toString(), "تومان؛ مانده نقدی ثبت‌شده", Modifier.weight(1f))
+                    MetricCard("هزینه امروز", dashboard.optLong("expenses_today_toman", 0L).toString(), "تومان؛ داده سرور", Modifier.weight(1f))
+                }
             }
         }
         item {
