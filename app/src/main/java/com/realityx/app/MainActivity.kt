@@ -942,7 +942,13 @@ private fun CommunicationsScreen(
         }
     }
 
-    LaunchedEffect(token) { refresh() }
+    LaunchedEffect(token) {
+        refresh()
+        while (token.isNotBlank()) {
+            delay(60_000)
+            refresh()
+        }
+    }
 
     val quickTemplates = listOf(
         "خرابی دستگاه" to "گزارش خرابی دستگاه\nنام دستگاه: \nشرح مشکل: \nاز چه زمانی: \nوضعیت فعلی: \nمیزان فوریت: فوری/عادی",
