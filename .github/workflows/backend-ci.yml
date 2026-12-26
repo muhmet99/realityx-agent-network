@@ -56,3 +56,5 @@ jobs:
           pytest -q test_purchasing.py
           rm -f ci-test.db
           pytest -q test_equipment.py
+          rm -f ci-test.db
+          pytest -q test_cash_sessions.py
