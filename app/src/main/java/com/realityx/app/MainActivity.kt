@@ -441,7 +441,7 @@ private fun MahdyarApp(context: Context) {
     var dashboardData by remember { mutableStateOf(JSONObject()) }
 
     LaunchedEffect(apiUrl) {
-        if (token.isNotBlank() && apiUrl.startsWith("https://")) {
+        if (token.isNotBlank() && isAllowedApiUrl(apiUrl)) {
             try {
                 val me = withContext(Dispatchers.IO) { apiRequest(apiUrl, "/v1/auth/me", accessToken = token) }
                 signedInUser = me
