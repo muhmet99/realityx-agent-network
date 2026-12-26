@@ -185,6 +185,31 @@ private fun VoiceAssistantScreen(
     token: String
 ) {
     val scope = rememberCoroutineScope()
+    var agentOptions by remember { mutableStateOf(listOf("general" to "دستیار عمومی")) }
+    var selectedAgentId by remember { mutableStateOf("general") }
+    var agentMenuExpanded by remember { mutableStateOf(false) }
+    LaunchedEffect(apiUrl, token) {
+        if (apiUrl.startsWith("https://") && token.isNotBlank()) {
+            try {
+                val response = withContext(Dispatchers.IO) {
+                    apiRequest(apiUrl, "/v1/agents", accessToken = token)
+                }
+                val array = response.optJSONArray("agents")
+                if (array != null) {
+                    val loaded = (0 until array.length()).mapNotNull { index ->
+                        val item = array.optJSONObject(index) ?: return@mapNotNull null
+                        val id = item.optString("id")
+                        val name = item.optString("name")
+                        if (id.isBlank() || name.isBlank()) null else id to name
+                    }
+                    if (loaded.isNotEmpty()) {
+                        agentOptions = loaded
+                        if (loaded.none { it.first == selectedAgentId }) selectedAgentId = loaded.first().first
+                    }
+                }
+            } catch (_: Exception) { /* Keep the built-in general assistant available. */ }
+        }
+    }
     var recognizedText by remember { mutableStateOf("") }
     var replyText by remember { mutableStateOf("سلام! برای صحبت با دستیار مهدیار دکمه میکروفون را بزنید.") }
     var status by remember { mutableStateOf("آماده") }
@@ -261,7 +286,7 @@ private fun VoiceAssistantScreen(
                         val response = withContext(Dispatchers.IO) {
                             apiRequest(
                                 apiUrl, "/v1/chat", "POST", token,
-                                JSONObject().put("message", spoken).put("agent_id", "general").put("language", "fa")
+                                JSONObject().put("message", spoken).put("agent_id", selectedAgentId).put("language", "fa")
                             )
                         }
                         val answer = response.optString("reply").ifBlank { "پاسخی دریافت نشد." }
@@ -295,6 +320,19 @@ private fun VoiceAssistantScreen(
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         Text("دستیار صوتی مهدیار", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Box {
+            OutlinedButton(onClick = { agentMenuExpanded = true }, enabled = token.isNotBlank()) {
+                Text("ایجنت فعال: " + (agentOptions.firstOrNull { it.first == selectedAgentId }?.second ?: "دستیار عمومی"))
+            }
+            DropdownMenu(expanded = agentMenuExpanded, onDismissRequest = { agentMenuExpanded = false }) {
+                agentOptions.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(option.second) },
+                        onClick = { selectedAgentId = option.first; agentMenuExpanded = false }
+                    )
+                }
+            }
+        }
         Text("فرمان را فارسی بگویید؛ پاسخ دستیار با صدای گوشی پخش می‌شود.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         Surface(
             modifier = Modifier.fillMaxWidth(),
