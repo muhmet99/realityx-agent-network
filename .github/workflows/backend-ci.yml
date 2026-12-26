@@ -52,3 +52,5 @@ jobs:
           pytest -q test_auth.py
           rm -f ci-test.db
           pytest -q test_inventory.py
+          rm -f ci-test.db
+          pytest -q test_purchasing.py
