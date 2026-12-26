@@ -470,6 +470,66 @@ def export_profit_loss_excel(
     sheet.print_title_rows = "1:3"
     sheet.sheet_properties.pageSetUpPr.autoPageBreaks = False
     sheet.sheet_properties.pageSetUpPr.fitToPage = True
+
+    # A second, auditable ledger sheet keeps every source transaction visible
+    # instead of making the manager rely only on branch-level aggregates.
+    detail = workbook.create_sheet("ریز تراکنش‌ها")
+    detail.sheet_view.rightToLeft = True
+    detail.merge_cells("A1:H1")
+    detail["A1"] = "ریز گردش‌های مالی ثبت‌شده"
+    detail["A1"].font = Font(name="Arial", size=14, bold=True, color="FFFFFF")
+    detail["A1"].fill = PatternFill("solid", fgColor="17283F")
+    detail["A1"].alignment = Alignment(horizontal="center")
+    detail.append(["تاریخ و ساعت تهران", "شعبه", "نوع تراکنش", "روش پرداخت",
+                   "مبلغ (تومان)", "شرح", "ثبت‌کننده", "شناسه"])
+    for cell in detail[2]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="31516F")
+        cell.alignment = Alignment(horizontal="center", wrap_text=True)
+
+    branch_names = {b.id: b.name for b in branches}
+    records = []
+    for model, kind in ((Sale, "فروش"), (Expense, "هزینه"), (CashMovement, "گردش صندوق")):
+        rows = db.scalars(select(model).where(
+            model.branch_id.in_(branch_ids), model.created_at >= start_utc,
+            model.created_at < end_utc)).all()
+        for item in rows:
+            stamp = item.created_at
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=timezone.utc)
+            local_stamp = stamp.astimezone(ZoneInfo("Asia/Tehran")).strftime("%Y-%m-%d %H:%M:%S")
+            if isinstance(item, CashMovement):
+                method = item.movement_type
+            else:
+                method = item.payment_method
+            if isinstance(item, Expense):
+                kind_label = f"هزینه - {item.category}"
+            elif isinstance(item, CashMovement):
+                kind_label = "واریز صندوق" if item.movement_type == "deposit" else "برداشت صندوق"
+            else:
+                kind_label = kind
+            creator = db.get(User, item.created_by)
+            records.append((stamp, [
+                local_stamp, branch_names.get(item.branch_id, str(item.branch_id)),
+                kind_label, method, item.amount_toman, item.description or "",
+                creator.username if creator else "کاربر حذف‌شده", f"{kind}-{item.id}",
+            ]))
+    records.sort(key=lambda entry: (entry[0], entry[1][7]))
+    for _, values in records:
+        detail.append(values)
+    for row in detail.iter_rows(min_row=3, min_col=5, max_col=5):
+        row[0].number_format = '#,##0;[Red](#,##0)'
+    for index, width in enumerate([22, 22, 22, 16, 20, 42, 22, 18], start=1):
+        detail.column_dimensions[chr(64 + index)].width = width
+    detail.freeze_panes = "A3"
+    detail.auto_filter.ref = f"A2:H{max(2, detail.max_row)}"
+    detail.page_setup.orientation = "landscape"
+    detail.page_setup.paperSize = detail.PAPERSIZE_A4
+    detail.page_setup.fitToWidth = 1
+    detail.page_setup.fitToHeight = 0
+    detail.sheet_properties.pageSetUpPr.fitToPage = True
+    detail.print_title_rows = "1:2"
+
     output = BytesIO()
     workbook.save(output)
     output.seek(0)
