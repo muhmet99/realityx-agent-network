@@ -7,7 +7,8 @@ import time
 from fastapi.testclient import TestClient
 
 import main
-from voice_gateway import _caller_from_sip_headers, _verify_webhook
+from voice_gateway import _caller_from_sip_headers, _valid_owner_pin, _verify_webhook
+from auth import pwd_context
 
 
 def test_owner_voice_route_is_registered():
@@ -47,3 +48,13 @@ def test_openai_webhook_signature_and_timestamp_validation():
     assert not _verify_webhook(body + b"tampered", headers, secret)
     headers["webhook-timestamp"] = str(int(time.time()) - 600)
     assert not _verify_webhook(body, headers, secret)
+
+
+
+def test_owner_pin_requires_numeric_length_and_valid_hash():
+    pin_hash = pwd_context.hash("482731")
+    assert _valid_owner_pin("482731", pin_hash)
+    assert not _valid_owner_pin("482730", pin_hash)
+    assert not _valid_owner_pin("123", pin_hash)
+    assert not _valid_owner_pin("123456", "")
+    assert not _valid_owner_pin("12A456", pin_hash)
