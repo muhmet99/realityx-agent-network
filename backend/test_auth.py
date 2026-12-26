@@ -78,10 +78,11 @@ def test_first_login_password_rotation_and_owner_session_controls():
             "branch_id": 1, "movement_type": "withdrawal", "amount_toman": 10000,
         })
         assert withdrawal.status_code == 201
-        from datetime import date
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        business_day = datetime.now(ZoneInfo("Asia/Tehran")).date().isoformat()
         report = client.get("/v1/reports/profit-loss", headers=owner_headers,
-                            params={"start_date": date.today().isoformat(),
-                                    "end_date": date.today().isoformat()})
+                            params={"start_date": business_day, "end_date": business_day})
         assert report.status_code == 200
         assert report.json()["sales_toman"] >= 125000
         assert report.json()["expenses_toman"] >= 25000
