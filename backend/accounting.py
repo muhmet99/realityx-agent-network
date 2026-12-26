@@ -1,0 +1,180 @@
+from datetime import date, datetime, timezone
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field, model_validator
+from sqlalchemy import Date, DateTime, ForeignKey, Integer, String, UniqueConstraint, select, func
+from sqlalchemy.orm import Mapped, Session, mapped_column
+
+from auth import Base, Branch, User, current_user, get_db
+from business import require_branch, permitted_branch_ids
+
+router = APIRouter(prefix="/v1/accounting", tags=["double-entry-accounting"])
+
+
+class LedgerAccount(Base):
+    __tablename__ = "ledger_accounts"
+    code: Mapped[str] = mapped_column(String(20), primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    account_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    normal_side: Mapped[str] = mapped_column(String(6), nullable=False)
+    enabled: Mapped[bool] = mapped_column(default=True)
+
+
+class JournalEntry(Base):
+    __tablename__ = "journal_entries"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    branch_id: Mapped[int] = mapped_column(ForeignKey("branches.id"), index=True)
+    entry_date: Mapped[date] = mapped_column(Date, index=True)
+    description: Mapped[str] = mapped_column(String(500))
+    reference: Mapped[str] = mapped_column(String(80), default="")
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class JournalLine(Base):
+    __tablename__ = "journal_lines"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    entry_id: Mapped[int] = mapped_column(ForeignKey("journal_entries.id", ondelete="RESTRICT"), index=True)
+    account_code: Mapped[str] = mapped_column(ForeignKey("ledger_accounts.code"))
+    description: Mapped[str] = mapped_column(String(250), default="")
+    debit_toman: Mapped[int] = mapped_column(Integer, default=0)
+    credit_toman: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class JournalLineInput(BaseModel):
+    account_code: str = Field(min_length=2, max_length=20)
+    description: str = Field(default="", max_length=250)
+    debit_toman: int = Field(default=0, ge=0, le=1_000_000_000_000)
+    credit_toman: int = Field(default=0, ge=0, le=1_000_000_000_000)
+
+    @model_validator(mode="after")
+    def one_side_only(self):
+        if (self.debit_toman > 0) == (self.credit_toman > 0):
+            raise ValueError("هر ردیف باید فقط بدهکار یا فقط بستانکار باشد.")
+        return self
+
+
+class JournalInput(BaseModel):
+    branch_id: int = Field(ge=1, le=9)
+    entry_date: date
+    description: str = Field(min_length=3, max_length=500)
+    reference: str = Field(default="", max_length=80)
+    lines: list[JournalLineInput] = Field(min_length=2, max_length=50)
+
+    @model_validator(mode="after")
+    def balanced(self):
+        debit = sum(x.debit_toman for x in self.lines)
+        credit = sum(x.credit_toman for x in self.lines)
+        if debit <= 0 or debit != credit:
+            raise ValueError("جمع بدهکار و بستانکار باید برابر و بیشتر از صفر باشد.")
+        if len({x.account_code for x in self.lines}) == 0:
+            raise ValueError("سرفصل حساب الزامی است.")
+        return self
+
+
+def accounting_access(user: User, branch_id: int, db: Session):
+    require_branch(user, branch_id, db)
+    if user.role not in {"owner", "branch_manager", "accountant"}:
+        raise HTTPException(status_code=403, detail="دسترسی به حسابداری برای نقش شما مجاز نیست.")
+
+
+def seed_chart_of_accounts(db: Session):
+    defaults = [
+        ("1000", "صندوق", "asset", "debit"),
+        ("1010", "بانک و کارت‌خوان", "asset", "debit"),
+        ("1100", "موجودی کالا", "asset", "debit"),
+        ("2000", "بدهی به تأمین‌کنندگان", "liability", "credit"),
+        ("3000", "سرمایه", "equity", "credit"),
+        ("4000", "درآمد خدمات", "income", "credit"),
+        ("5000", "هزینه ملزومات", "expense", "debit"),
+        ("5100", "هزینه تعمیرات", "expense", "debit"),
+        ("5200", "سایر هزینه‌ها", "expense", "debit"),
+    ]
+    for code, name, kind, side in defaults:
+        if db.get(LedgerAccount, code) is None:
+            db.add(LedgerAccount(code=code, name=name, account_type=kind, normal_side=side))
+    db.commit()
+
+
+@router.get("/accounts")
+def list_accounts(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if user.role not in {"owner", "branch_manager", "accountant"}:
+        raise HTTPException(status_code=403, detail="دسترسی به سرفصل‌ها مجاز نیست.")
+    rows = db.scalars(select(LedgerAccount).where(LedgerAccount.enabled.is_(True)).order_by(LedgerAccount.code)).all()
+    return {"accounts": [{"code": x.code, "name": x.name, "type": x.account_type, "normal_side": x.normal_side} for x in rows]}
+
+
+@router.post("/journals", status_code=201)
+def create_journal(data: JournalInput, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    accounting_access(user, data.branch_id, db)
+    accounts = {x.code: x for x in db.scalars(select(LedgerAccount).where(
+        LedgerAccount.code.in_([line.account_code for line in data.lines]),
+        LedgerAccount.enabled.is_(True))).all()}
+    missing = sorted({line.account_code for line in data.lines} - set(accounts))
+    if missing:
+        raise HTTPException(status_code=422, detail={"message": "سرفصل حساب نامعتبر است.", "account_codes": missing})
+    entry = JournalEntry(branch_id=data.branch_id, entry_date=data.entry_date,
+                         description=data.description.strip(), reference=data.reference.strip(),
+                         created_by=user.id)
+    db.add(entry)
+    db.flush()
+    for line in data.lines:
+        db.add(JournalLine(entry_id=entry.id, account_code=line.account_code,
+                           description=line.description.strip(), debit_toman=line.debit_toman,
+                           credit_toman=line.credit_toman))
+    db.commit()
+    return {"id": entry.id, "branch_id": entry.branch_id, "entry_date": entry.entry_date.isoformat(),
+            "description": entry.description, "reference": entry.reference,
+            "total_debit_toman": sum(x.debit_toman for x in data.lines),
+            "total_credit_toman": sum(x.credit_toman for x in data.lines), "status": "posted"}
+
+
+@router.get("/journals")
+def list_journals(branch_id: int = Query(ge=1, le=9), limit: int = Query(default=50, ge=1, le=200),
+                  user: User = Depends(current_user), db: Session = Depends(get_db)):
+    accounting_access(user, branch_id, db)
+    entries = db.scalars(select(JournalEntry).where(JournalEntry.branch_id == branch_id)
+                         .order_by(JournalEntry.entry_date.desc(), JournalEntry.id.desc()).limit(limit)).all()
+    result = []
+    for entry in entries:
+        lines = db.scalars(select(JournalLine).where(JournalLine.entry_id == entry.id).order_by(JournalLine.id)).all()
+        result.append({"id": entry.id, "entry_date": entry.entry_date.isoformat(),
+                       "description": entry.description, "reference": entry.reference,
+                       "lines": [{"account_code": x.account_code, "description": x.description,
+                                  "debit_toman": x.debit_toman, "credit_toman": x.credit_toman} for x in lines]})
+    return {"branch_id": branch_id, "journals": result}
+
+
+@router.get("/trial-balance")
+def trial_balance(branch_id: int = Query(ge=1, le=9), start_date: date | None = None,
+                  end_date: date | None = None, user: User = Depends(current_user),
+                  db: Session = Depends(get_db)):
+    accounting_access(user, branch_id, db)
+    if start_date and end_date and end_date < start_date:
+        raise HTTPException(status_code=400, detail="تاریخ پایان قبل از تاریخ شروع است.")
+    if start_date and end_date and (end_date - start_date).days > 3660:
+        raise HTTPException(status_code=400, detail="بازه گزارش بیش از حد مجاز است.")
+    query = (select(LedgerAccount.code, LedgerAccount.name, LedgerAccount.account_type,
+                    func.coalesce(func.sum(JournalLine.debit_toman), 0).label("debit"),
+                    func.coalesce(func.sum(JournalLine.credit_toman), 0).label("credit"))
+             .select_from(LedgerAccount)
+             .outerjoin(JournalLine, JournalLine.account_code == LedgerAccount.code)
+             .outerjoin(JournalEntry, JournalEntry.id == JournalLine.entry_id)
+             .where(LedgerAccount.enabled.is_(True)))
+    query = query.where((JournalEntry.id.is_(None)) | (JournalEntry.branch_id == branch_id))
+    if start_date:
+        query = query.where((JournalEntry.id.is_(None)) | (JournalEntry.entry_date >= start_date))
+    if end_date:
+        query = query.where((JournalEntry.id.is_(None)) | (JournalEntry.entry_date <= end_date))
+    query = query.group_by(LedgerAccount.code, LedgerAccount.name, LedgerAccount.account_type).order_by(LedgerAccount.code)
+    rows = db.execute(query).all()
+    accounts = [{"code": code, "name": name, "type": kind, "debit_toman": int(debit or 0),
+                 "credit_toman": int(credit or 0), "balance_toman": int(debit or 0) - int(credit or 0)}
+                for code, name, kind, debit, credit in rows]
+    debit_total = sum(x["debit_toman"] for x in accounts)
+    credit_total = sum(x["credit_toman"] for x in accounts)
+    return {"branch_id": branch_id, "start_date": start_date.isoformat() if start_date else None,
+            "end_date": end_date.isoformat() if end_date else None, "accounts": accounts,
+            "total_debit_toman": debit_total, "total_credit_toman": credit_total,
+            "balanced": debit_total == credit_total}
