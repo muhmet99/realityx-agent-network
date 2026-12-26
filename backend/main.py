@@ -99,9 +99,10 @@ async def chat(payload: ChatRequest, user: User = Depends(current_user), db: Ses
     agent = get_enabled_agent(db, payload.agent_id)
     if agent is None:
         raise HTTPException(status_code=404, detail="ایجنت انتخاب‌شده وجود ندارد یا غیرفعال است.")
-    api_key = os.getenv("LLM_API_KEY")
+    # Reuse the already configured OpenAI project key when a dedicated LLM key is absent.
+    api_key = os.getenv("LLM_API_KEY") or os.getenv("OPENAI_API_KEY")
     if not api_key:
-        raise HTTPException(status_code=503, detail="موتور هوش مصنوعی هنوز پیکربندی نشده است.")
+        raise HTTPException(status_code=503, detail="کلید موتور هوش مصنوعی در تنظیمات سرور ثبت نشده است.")
     base_url = os.getenv("LLM_BASE_URL", "https://api.openai.com/v1").rstrip("/")
     model = agent.model or os.getenv("LLM_MODEL", "gpt-4o-mini")
     system_prompt = agent.system_prompt + " پاسخ را فارسی ارائه کن."
