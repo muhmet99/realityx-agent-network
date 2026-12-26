@@ -165,7 +165,7 @@ private fun VoiceAssistantScreen(
     DisposableEffect(context) {
         val engine = TextToSpeech(context) { result ->
             if (result == TextToSpeech.SUCCESS) {
-                val languageResult = engine.setLanguage(Locale("fa", "IR"))
+                val languageResult = tts?.setLanguage(Locale("fa", "IR")) ?: TextToSpeech.LANG_NOT_SUPPORTED
                 if (languageResult == TextToSpeech.LANG_MISSING_DATA ||
                     languageResult == TextToSpeech.LANG_NOT_SUPPORTED) {
                     status = "صدای فارسی روی گوشی نصب نیست؛ پاسخ متنی همچنان نمایش داده می‌شود."
