@@ -16,6 +16,7 @@ from daily_ayah import router as daily_ayah_router
 from business import router as business_router
 from purchasing import router as purchasing_router
 from equipment import router as equipment_router
+from cash_sessions import router as cash_sessions_router
 
 app = FastAPI(title="MAHDYAR API", version="0.5.0")
 app.include_router(auth_router)
@@ -24,6 +25,7 @@ app.include_router(daily_ayah_router)
 app.include_router(business_router)
 app.include_router(purchasing_router)
 app.include_router(equipment_router)
+app.include_router(cash_sessions_router)
 
 _rate_events: dict[str, deque[float]] = defaultdict(deque)
 RATE_LIMIT = int(os.getenv("RATE_LIMIT_PER_MINUTE", "30"))
