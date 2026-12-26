@@ -26,6 +26,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.time.LocalDate
 
 private enum class MainTab(val title: String, val symbol: String) {
     HOME("خانه", "⌂"), BRANCHES("شعب", "▦"), OPERATIONS("عملیات", "＋"),
@@ -176,7 +177,7 @@ private fun MahdyarApp(context: Context) {
                             } catch (_: Exception) { serverStatus = "به‌روزرسانی اطلاعات ناموفق بود" }
                         }
                     }
-                    MainTab.REPORTS -> ReportsScreen(padding)
+                    MainTab.REPORTS -> ReportsScreen(padding, apiUrl, token)
                     MainTab.ACCOUNT -> AccountScreen(padding, serverStatus, apiUrl) {
                         scope.launch {
                             if (token.isNotBlank()) {
@@ -517,16 +518,66 @@ private fun OperationsScreen(
 }
 
 @Composable
-private fun ReportsScreen(padding: PaddingValues) {
+private fun ReportsScreen(padding: PaddingValues, apiUrl: String, token: String) {
+    val startDate = remember { LocalDate.now().withDayOfMonth(1).toString() }
+    val endDate = remember { LocalDate.now().toString() }
+    var report by remember { mutableStateOf(JSONObject()) }
+    var loading by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("برای دریافت گزارش، دکمه به‌روزرسانی را بزنید.") }
+    val scope = rememberCoroutineScope()
+
+    fun loadReport() {
+        if (apiUrl.isBlank() || token.isBlank()) {
+            message = "برای مشاهده گزارش ابتدا وارد حساب شوید."
+            return
+        }
+        loading = true
+        scope.launch {
+            try {
+                report = withContext(Dispatchers.IO) {
+                    apiRequest(apiUrl, "/v1/reports/profit-loss?start_date=$startDate&end_date=$endDate", accessToken = token)
+                }
+                message = "گزارش از سرور دریافت شد."
+            } catch (e: Exception) {
+                message = e.message ?: "دریافت گزارش ناموفق بود."
+            } finally { loading = false }
+        }
+    }
+
     Column(Modifier.fillMaxSize().padding(padding).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        ScreenHeading("گزارش‌های مدیریتی", "گزارش تجمیعی و تفکیکی شعب")
-        listOf("گزارش فروش روزانه و ماهانه", "گزارش صندوق و کارت‌خوان", "گزارش هزینه‌ها", "سود و زیان هر شعبه", "مقایسه عملکرد ۹ شعبه").forEach { label ->
-            Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Text(label, Modifier.fillMaxWidth().padding(18.dp), fontWeight = FontWeight.Medium)
+        ScreenHeading("گزارش‌های مدیریتی", "گزارش سود و زیان از داده‌های ثبت‌شده")
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("بازه گزارش: $startDate تا $endDate", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Button(onClick = { loadReport() }, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (loading) "در حال دریافت…" else "دریافت گزارش از سرور")
+                }
+                Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (report.length() > 0) {
+                    Divider()
+                    MetricCard("مجموع فروش", report.optLong("sales_toman").toString(), "تومان", Modifier.fillMaxWidth())
+                    MetricCard("مجموع هزینه", report.optLong("expenses_toman").toString(), "تومان", Modifier.fillMaxWidth())
+                    MetricCard("نتیجه خالص عملیاتی", report.optLong("net_result_toman").toString(), "فروش منهای هزینه ثبت‌شده", Modifier.fillMaxWidth())
+                    Text("تفکیک شعب", fontWeight = FontWeight.Bold)
+                    val rows = report.optJSONArray("branches")
+                    if (rows != null) {
+                        for (index in 0 until rows.length()) {
+                            val row = rows.getJSONObject(index)
+                            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                                Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                                    Text(row.optString("branch_name"), fontWeight = FontWeight.Bold)
+                                    Text("فروش: ${row.optLong("sales_toman")} تومان")
+                                    Text("هزینه: ${row.optLong("expenses_toman")} تومان")
+                                    Text("نتیجه: ${row.optLong("net_result_toman")} تومان")
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
-        Text("اعداد گزارش تا زمان اتصال به داده‌های واقعی نمایش داده نمی‌شوند.", color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodySmall)
+        Text("این گزارش بر اساس فروش و هزینه‌های ثبت‌شده است؛ تا زمان تکمیل حسابداری، گزارش رسمی دفاتر مالی محسوب نمی‌شود.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     }
 }
 
