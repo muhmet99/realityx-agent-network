@@ -11,3 +11,5 @@ def test_communications_routes_are_registered():
         assert "/v1/internal/messages/{message_id}/reply" in paths
         assert "/v1/announcements" in paths
         assert "/v1/announcements/{announcement_id}/ack" in paths
+        assert "/v1/notifications" in paths
+        assert "/v1/notifications/{notification_id}/read" in paths
