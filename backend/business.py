@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -188,6 +188,63 @@ def dashboard(branch_id: int | None = Query(default=None, ge=1, le=9),
             "expenses_today_toman": expenses_today, "cash_expenses_today_toman": cash_expenses,
             "cash_balance_toman": cash_balance, "branches": rows}
 
+
+
+@router.get("/reports/profit-loss")
+def profit_loss_report(
+    start_date: date = Query(),
+    end_date: date = Query(),
+    branch_id: int | None = Query(default=None, ge=1, le=9),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Accrual-style operational summary based on recorded sales and expenses."""
+    if end_date < start_date:
+        raise HTTPException(status_code=400, detail="تاریخ پایان نباید قبل از تاریخ شروع باشد.")
+    if (end_date - start_date).days > 366:
+        raise HTTPException(status_code=400, detail="بازه گزارش حداکثر ۳۶۶ روز است.")
+
+    allowed = permitted_branch_ids(user)
+    if branch_id is not None:
+        require_branch(user, branch_id, db)
+        branch_ids = [branch_id]
+    elif allowed is None:
+        branch_ids = [b.id for b in db.scalars(select(Branch)).all()]
+    else:
+        branch_ids = allowed
+    if not branch_ids:
+        return {"start_date": start_date.isoformat(), "end_date": end_date.isoformat(),
+                "branch_count": 0, "sales_toman": 0, "expenses_toman": 0,
+                "net_result_toman": 0, "branches": []}
+
+    start_local = datetime.combine(start_date, time.min, tzinfo=ZoneInfo("Asia/Tehran"))
+    end_exclusive_local = datetime.combine(end_date + timedelta(days=1), time.min,
+                                           tzinfo=ZoneInfo("Asia/Tehran"))
+    start_utc = start_local.astimezone(timezone.utc)
+    end_utc = end_exclusive_local.astimezone(timezone.utc)
+
+    def sum_amount(model, branch_filter):
+        value = db.scalar(select(func.coalesce(func.sum(model.amount_toman), 0)).where(
+            model.branch_id.in_(branch_ids), branch_filter,
+            model.created_at >= start_utc, model.created_at < end_utc))
+        return int(value or 0)
+
+    total_sales = sum_amount(Sale, Sale.amount_toman > 0)
+    total_expenses = sum_amount(Expense, Expense.amount_toman > 0)
+    rows = []
+    branches = db.scalars(select(Branch).where(Branch.id.in_(branch_ids)).order_by(Branch.id)).all()
+    for branch in branches:
+        branch_sales = int(db.scalar(select(func.coalesce(func.sum(Sale.amount_toman), 0)).where(
+            Sale.branch_id == branch.id, Sale.created_at >= start_utc, Sale.created_at < end_utc)) or 0)
+        branch_expenses = int(db.scalar(select(func.coalesce(func.sum(Expense.amount_toman), 0)).where(
+            Expense.branch_id == branch.id, Expense.created_at >= start_utc, Expense.created_at < end_utc)) or 0)
+        rows.append({"branch_id": branch.id, "branch_name": branch.name,
+                     "sales_toman": branch_sales, "expenses_toman": branch_expenses,
+                     "net_result_toman": branch_sales - branch_expenses})
+    return {"start_date": start_date.isoformat(), "end_date": end_date.isoformat(),
+            "branch_count": len(branch_ids), "sales_toman": total_sales,
+            "expenses_toman": total_expenses,
+            "net_result_toman": total_sales - total_expenses, "branches": rows}
 
 @router.get("/transactions")
 def list_transactions(branch_id: int = Query(ge=1, le=9), limit: int = Query(default=30, ge=1, le=100),
