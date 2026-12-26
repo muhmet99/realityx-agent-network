@@ -1738,6 +1738,7 @@ private fun ReportsScreen(padding: PaddingValues, apiUrl: String, token: String)
 
 @Composable
 private fun AccountScreen(padding: PaddingValues, status: String, apiUrl: String, token: String, role: String, onLogout: () -> Unit) {
+    val context = LocalContext.current
     Column(Modifier.fillMaxSize().padding(padding).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         ScreenHeading("حساب و تنظیمات", "مدیریت حساب اختصاصی و اتصال")
         Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -1749,8 +1750,18 @@ private fun AccountScreen(padding: PaddingValues, status: String, apiUrl: String
                 Button(onClick = onLogout, modifier = Modifier.fillMaxWidth()) { Text("خروج امن از حساب") }
             }
         }
-        if (role == "owner") UserManagementPanel(apiUrl, token)
-        Text("توکن ورود فقط تا پایان اجرای برنامه در حافظه نگهداری می‌شود و در حافظه دائمی گوشی ذخیره نمی‌شود.",
+        if (role == "owner") {
+            Button(
+                onClick = {
+                    try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(apiUrl.trimEnd('/') + "/owner/agent-hub"))) }
+                    catch (_: Exception) { }
+                },
+                enabled = apiUrl.startsWith("https://") && token.isNotBlank(),
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("ورود به مرکز فرماندهی ایجنت‌ها") }
+            UserManagementPanel(apiUrl, token)
+        }
+        Text("نشست ورود به‌صورت رمزگذاری‌شده با Android Keystore روی همین گوشی نگهداری و هنگام خروج یا انقضای نشست پاک می‌شود.",
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     }
 }
