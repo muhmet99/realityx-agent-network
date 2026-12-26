@@ -1,0 +1,148 @@
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, select
+from sqlalchemy.orm import Mapped, Session, mapped_column
+
+from auth import Base, User, current_user, get_db
+from business import require_branch, permitted_branch_ids
+
+router = APIRouter(prefix="/v1", tags=["communications"])
+
+
+class StaffMessage(Base):
+    __tablename__ = "staff_messages"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    sender_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    branch_id: Mapped[int] = mapped_column(ForeignKey("branches.id"), index=True)
+    subject: Mapped[str] = mapped_column(String(180))
+    body: Mapped[str] = mapped_column(Text)
+    reply: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), default="open")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    replied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Announcement(Base):
+    __tablename__ = "announcements"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    branch_id: Mapped[int | None] = mapped_column(ForeignKey("branches.id"), nullable=True, index=True)
+    title: Mapped[str] = mapped_column(String(180))
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AnnouncementAck(Base):
+    __tablename__ = "announcement_acks"
+    __table_args__ = (UniqueConstraint("announcement_id", "user_id", name="uq_announcement_user_ack"),)
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    announcement_id: Mapped[int] = mapped_column(ForeignKey("announcements.id"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    acknowledged_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class MessageInput(BaseModel):
+    branch_id: int = Field(ge=1, le=9)
+    subject: str = Field(min_length=2, max_length=180)
+    body: str = Field(min_length=2, max_length=10000)
+
+
+class ReplyInput(BaseModel):
+    reply: str = Field(min_length=2, max_length=10000)
+
+
+class AnnouncementInput(BaseModel):
+    branch_id: int | None = Field(default=None, ge=1, le=9)
+    title: str = Field(min_length=2, max_length=180)
+    body: str = Field(min_length=2, max_length=10000)
+
+
+@router.post("/internal/messages", status_code=201)
+def send_message(data: MessageInput, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_branch(user, data.branch_id, db)
+    row = StaffMessage(sender_id=user.id, branch_id=data.branch_id,
+                       subject=data.subject.strip(), body=data.body.strip())
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "status": row.status, "created_at": row.created_at.isoformat()}
+
+
+@router.get("/internal/messages")
+def list_messages(limit: int = Query(default=50, ge=1, le=200),
+                  user: User = Depends(current_user), db: Session = Depends(get_db)):
+    query = select(StaffMessage).order_by(StaffMessage.created_at.desc()).limit(limit)
+    if user.role != "owner":
+        query = query.where(StaffMessage.sender_id == user.id)
+    rows = db.scalars(query).all()
+    return {"messages": [{"id": x.id, "branch_id": x.branch_id, "subject": x.subject,
+                          "body": x.body, "reply": x.reply, "status": x.status,
+                          "created_at": x.created_at.isoformat(),
+                          "replied_at": x.replied_at.isoformat() if x.replied_at else None}
+                         for x in rows]}
+
+
+@router.post("/internal/messages/{message_id}/reply")
+def reply_message(message_id: int, data: ReplyInput,
+                  user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if user.role != "owner":
+        raise HTTPException(status_code=403, detail="پاسخ به پیام کارکنان فقط برای مالک مجاز است.")
+    row = db.get(StaffMessage, message_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="پیام پیدا نشد.")
+    row.reply = data.reply.strip()
+    row.status = "answered"
+    row.replied_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"id": row.id, "status": row.status}
+
+
+@router.post("/announcements", status_code=201)
+def create_announcement(data: AnnouncementInput,
+                        user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if user.role != "owner":
+        raise HTTPException(status_code=403, detail="صدور ابلاغیه فقط برای مالک مجاز است.")
+    if data.branch_id is not None:
+        require_branch(user, data.branch_id, db)
+    row = Announcement(created_by=user.id, branch_id=data.branch_id,
+                        title=data.title.strip(), body=data.body.strip())
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "branch_id": row.branch_id, "created_at": row.created_at.isoformat()}
+
+
+@router.get("/announcements")
+def list_announcements(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    allowed = permitted_branch_ids(user)
+    query = select(Announcement).order_by(Announcement.created_at.desc())
+    if allowed is not None:
+        query = query.where((Announcement.branch_id.is_(None)) | (Announcement.branch_id.in_(allowed)))
+    rows = db.scalars(query).all()
+    result = []
+    for row in rows:
+        ack = db.scalar(select(AnnouncementAck).where(
+            AnnouncementAck.announcement_id == row.id, AnnouncementAck.user_id == user.id))
+        result.append({"id": row.id, "branch_id": row.branch_id, "title": row.title,
+                       "body": row.body, "created_at": row.created_at.isoformat(),
+                       "acknowledged": ack is not None})
+    return {"announcements": result}
+
+
+@router.post("/announcements/{announcement_id}/ack")
+def acknowledge_announcement(announcement_id: int,
+                             user: User = Depends(current_user), db: Session = Depends(get_db)):
+    row = db.get(Announcement, announcement_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="ابلاغیه پیدا نشد.")
+    if row.branch_id is not None:
+        require_branch(user, row.branch_id, db)
+    existing = db.scalar(select(AnnouncementAck).where(
+        AnnouncementAck.announcement_id == row.id, AnnouncementAck.user_id == user.id))
+    if existing is None:
+        db.add(AnnouncementAck(announcement_id=row.id, user_id=user.id))
+        db.commit()
+    return {"id": row.id, "acknowledged": True}
