@@ -56,3 +56,15 @@ The requested deployment target is an Iranian dedicated number (+98), unless the
 
 ### Go/no-go rule
 Do not pay until the provider confirms in writing: (a) a new inbound Iranian number is actually allocatable, (b) inbound SIP delivery is permitted, (c) caller ID is preserved, and (d) either direct TLS/SRTP to OpenAI or a workable SBC interconnect is supported. Ask for a short test DID or a reversible trial where possible. Do not send SIP passwords or API secrets in chat; enter them only in the relevant provider portal and the backend host's Secret Manager.
+
+
+## Verified provider findings (checked 2026-12-26)
+- Iran-first candidate: Telecommunication Company of Iran (TCI) Tel-X / SIP trunk. TCI's regional official channel describes an 8-digit SIP-based Tel-X number supporting multiple simultaneous inbound/outbound calls; it lists connection to the TCI network and suitable telephone equipment as prerequisites, with sales through regional commercial offices and 2010. This establishes that a domestic SIP service exists, but does not establish TLS/SRTP, public-cloud reachability, caller-ID header behavior, or eligibility for this specific customer. Treat it as the first provider to qualify, not as already compatible. Source: https://t.me/s/mazandarantelecomp (Tel-X post).
+- DIDWW's Iran page explicitly shows Local SIP Trunking as **Not available** and International A-Z termination as **Available**. The latter is call termination, not proof of an inbound +98 DID. Source: https://www.didww.com/voice/global-sip-trunking/Iran.
+- didlogic documents TLS on port 5061 and SRTP for inbound calls subject to confirmation with support, but its public page does not confirm Iranian inbound DID inventory. Do not treat it as an approved +98 number source until written confirmation. Source: https://didlogic.com/faq/.
+
+### First procurement action
+Contact TCI commercial support at 2010 or the relevant provincial commercial office and request a new Tel-X 8-digit number plus SIP trunk. Ask them to answer the provider-screening questions above in writing, especially whether the trunk can be delivered to a customer-controlled cloud SBC over an agreed secure/private interconnect, and whether caller ID is preserved. If the TCI network access prerequisite means the service is only reachable inside its private network, ask for the supported enterprise interconnect option; do not assume a public Internet SIP endpoint exists.
+
+Suggested Persian request:
+«برای سامانه پاسخ‌گوی هوشمند تلفنی سازمانی، درخواست واگذاری یک شماره اختصاصی ۸ رقمی Tel‑X به‌همراه SIP Trunk ورودی دارم. لطفاً اعلام فرمایید آیا امکان تحویل تماس‌های ورودی به IP ثابت یا SBC ابری اختصاصی وجود دارد؟ آیا SIP TLS و SRTP پشتیبانی می‌شود یا امکان ارتباط امن از طریق شبکه اختصاصی/اینترکانکت وجود دارد؟ آیا شماره واقعی تماس‌گیرنده در هدرهای SIP مانند From و P‑Asserted‑Identity حفظ می‌شود؟ پیش‌نیاز اتصال به شبکه مخابرات، مدارک، هزینه نصب و آبونمان، ظرفیت تماس هم‌زمان و زمان واگذاری چیست؟ لطفاً پاسخ فنی و پیش‌فاکتور ارائه فرمایید.»
