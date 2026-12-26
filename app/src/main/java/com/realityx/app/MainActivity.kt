@@ -451,6 +451,7 @@ private fun OperationsScreen(
     var paymentMethod by remember { mutableStateOf("cash") }
     var busy by remember { mutableStateOf(false) }
     var resultMessage by remember { mutableStateOf("") }
+    var inventoryMode by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     fun submit(path: String, payload: JSONObject) {
@@ -482,6 +483,8 @@ private fun OperationsScreen(
 
     Column(Modifier.fillMaxSize().padding(padding).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         ScreenHeading("عملیات روزانه", "ثبت مستقیم فروش، هزینه و گردش صندوق")
+        OutlinedButton(onClick = { inventoryMode = !inventoryMode }, modifier = Modifier.fillMaxWidth()) { Text(if (inventoryMode) "بستن انبار" else "مدیریت موجودی انبار") }
+        if (inventoryMode) InventoryPanel(apiUrl, token, branches)
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(branchId, { branchId = it.normalizedDigits().filter(Char::isDigit) },
@@ -521,6 +524,77 @@ private fun OperationsScreen(
         }
         Text("ثبت عملیات نیازمند ورود معتبر و مجوز همان شعبه در سرور است.",
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+
+@Composable
+private fun InventoryPanel(apiUrl: String, token: String, branches: List<BranchUi>) {
+    var branch by remember { mutableStateOf(branches.firstOrNull()?.number?.toString() ?: "1") }
+    var name by remember { mutableStateOf("") }
+    var unit by remember { mutableStateOf("بسته") }
+    var qty by remember { mutableStateOf("") }
+    var kind by remember { mutableStateOf("in") }
+    var items by remember { mutableStateOf(org.json.JSONArray()) }
+    var message by remember { mutableStateOf("برای دریافت موجودی، دکمه را بزنید.") }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    fun refresh() {
+        val id = branch.normalizedDigits().toIntOrNull()
+        if (id == null || id !in 1..9 || token.isBlank()) { message = "ورود و شماره شعبه معتبر لازم است."; return }
+        busy = true
+        scope.launch {
+            try {
+                items = withContext(Dispatchers.IO) {
+                    apiRequest(apiUrl, "/v1/inventory?branch_id=$id", accessToken = token).optJSONArray("items") ?: org.json.JSONArray()
+                }
+                message = "موجودی به‌روز شد."
+            } catch (e: Exception) { message = e.message ?: "خطا در دریافت موجودی" }
+            finally { busy = false }
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("موجودی شعبه", fontWeight = FontWeight.Bold)
+                OutlinedTextField(branch, { branch = it.normalizedDigits().filter(Char::isDigit) }, label = { Text("شماره شعبه") }, singleLine = true)
+                Button(onClick = { refresh() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("دریافت موجودی") }
+                Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                for (i in 0 until items.length()) {
+                    val item = items.optJSONObject(i) ?: continue
+                    Text("${item.optString("name")} : ${item.optInt("quantity")} ${item.optString("unit")}")
+                }
+            }
+        }
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("ثبت گردش کالا", fontWeight = FontWeight.Bold)
+                OutlinedTextField(name, { name = it }, modifier = Modifier.fillMaxWidth(), label = { Text("نام کالا") })
+                OutlinedTextField(unit, { unit = it }, modifier = Modifier.fillMaxWidth(), label = { Text("واحد") })
+                OutlinedTextField(qty, { qty = it.normalizedDigits().filter(Char::isDigit) }, modifier = Modifier.fillMaxWidth(), label = { Text("تعداد") })
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = kind == "in", onClick = { kind = "in" }, label = { Text("ورود") })
+                    FilterChip(selected = kind == "out", onClick = { kind = "out" }, label = { Text("خروج") })
+                }
+                Button(enabled = !busy && name.trim().length >= 2 && (qty.toIntOrNull() ?: 0) > 0,
+                    onClick = {
+                        val id = branch.normalizedDigits().toIntOrNull() ?: return@Button
+                        busy = true
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    apiRequest(apiUrl, "/v1/inventory/adjustments", "POST", token,
+                                        JSONObject().put("branch_id", id).put("item_name", name.trim())
+                                            .put("unit", unit.trim()).put("movement_type", kind)
+                                            .put("quantity", qty.toInt()).put("description", "ثبت از اپ مهدیار"))
+                                }
+                                name = ""; qty = ""; message = "گردش انبار ثبت شد."; refresh()
+                            } catch (e: Exception) { message = e.message ?: "ثبت ناموفق بود." }
+                            finally { busy = false }
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("ثبت ورود / خروج") }
+            }
+        }
     }
 }
 
