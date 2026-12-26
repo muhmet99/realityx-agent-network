@@ -438,8 +438,10 @@ private fun HomeDashboard(padding: PaddingValues, serverStatus: String, branches
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text("داشبورد مدیریت", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text("نمای کلی عملکرد مجموعه در یک نگاه", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (role == "owner") "داشبورد کل مجموعه" else if (role in setOf("branch_manager", "accountant")) "داشبورد مدیریتی شعب" else "میز کار پرسنل",
+                    style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text(if (role == "owner") "نمای تجمیعی عملکرد ۹ شعبه در یک نگاه" else "ابزارهای روزانه و ارتباط سریع با مدیریت",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         item {
@@ -728,6 +730,7 @@ private fun InventoryPanel(apiUrl: String, token: String, branches: List<BranchU
 @Composable
 private fun ReportsScreen(padding: PaddingValues, apiUrl: String, token: String) {
     val context = LocalContext.current
+    var pendingExcelBytes by remember { mutableStateOf<ByteArray?>(null) }
     val startDate = remember { LocalDate.now().withDayOfMonth(1).toString() }
     val endDate = remember { LocalDate.now().toString() }
     var branchFilter by remember { mutableStateOf("") }
@@ -841,7 +844,6 @@ private fun ReportsScreen(padding: PaddingValues, apiUrl: String, token: String)
     }
 }
 
-private var pendingExcelBytes: ByteArray? = null
 
 @Composable
 private fun AccountScreen(padding: PaddingValues, status: String, apiUrl: String, onLogout: () -> Unit) {
