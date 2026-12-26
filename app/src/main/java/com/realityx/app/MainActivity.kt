@@ -573,7 +573,7 @@ private fun OperationsScreen(
     var busy by remember { mutableStateOf(false) }
     var resultMessage by remember { mutableStateOf("") }
     var inventoryMode by remember { mutableStateOf(false) }
-    var advancedModule by remember { mutableStateOf("cash") }
+    var advancedModule by remember { mutableStateOf(if (role == "warehouse") "purchase" else if (role == "technician") "equipment" else "cash") }
     val scope = rememberCoroutineScope()
 
     fun submit(path: String, payload: JSONObject) {
@@ -905,10 +905,34 @@ private fun EquipmentPanel(apiUrl: String, token: String, branchText: String, ro
     var serial by remember { mutableStateOf("") }
     var issue by remember { mutableStateOf("") }
     var selectedDevice by remember { mutableStateOf("") }
+    var repairs by remember { mutableStateOf(org.json.JSONArray()) }
+    var selectedRepair by remember { mutableStateOf("") }
+    var repairStatus by remember { mutableStateOf("in_progress") }
+    var repairCost by remember { mutableStateOf("0") }
+    var technicianNotes by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("دستگاه‌ها، خرابی‌ها و تعمیرات شعبه را پیگیری کنید.") }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val branch = branchText.normalizedDigits().toIntOrNull()
+    fun loadRepairs(deviceId: String) {
+        if (deviceId.toIntOrNull() == null) return
+        scope.launch {
+            try {
+                repairs = withContext(Dispatchers.IO) {
+                    apiRequest(apiUrl, "/v1/devices/" + deviceId + "/repairs", accessToken = token)
+                        .optJSONArray("repairs") ?: org.json.JSONArray()
+                }
+                val openRepair = (0 until repairs.length()).mapNotNull { repairs.optJSONObject(it) }
+                    .firstOrNull { it.optString("status") in setOf("open", "in_progress") }
+                selectedRepair = openRepair?.optString("id").orEmpty()
+                if (openRepair != null) {
+                    repairStatus = openRepair.optString("status")
+                    repairCost = openRepair.optString("cost_toman", "0")
+                    technicianNotes = openRepair.optString("technician_notes")
+                }
+            } catch (e: Exception) { message = e.message ?: "دریافت سوابق تعمیر ناموفق بود." }
+        }
+    }
     fun refresh() {
         if (branch == null || branch !in 1..9) return
         scope.launch {
@@ -920,6 +944,7 @@ private fun EquipmentPanel(apiUrl: String, token: String, branchText: String, ro
                 }
                 if (selectedDevice.isBlank() && devices.length() > 0)
                     selectedDevice = devices.optJSONObject(0)?.optString("id").orEmpty()
+                if (selectedDevice.isNotBlank()) loadRepairs(selectedDevice)
                 message = "فهرست دستگاه‌ها به‌روز شد."
             } catch (e: Exception) { message = e.message ?: "دریافت دستگاه‌ها ناموفق بود." }
             finally { busy = false }
@@ -956,11 +981,56 @@ private fun EquipmentPanel(apiUrl: String, token: String, branchText: String, ro
                 for (i in 0 until devices.length()) {
                     val device = devices.optJSONObject(i) ?: continue
                     FilterChip(selected = selectedDevice == device.optString("id"),
-                        onClick = { selectedDevice = device.optString("id") },
+                        onClick = {
+                            selectedDevice = device.optString("id")
+                            selectedRepair = ""
+                            loadRepairs(selectedDevice)
+                        },
                         label = { Text(device.optString("name") + " • " + device.optString("status")) })
                 }
                 OutlinedTextField(issue, { issue = it }, label = { Text("شرح خرابی یا سرویس") },
                     modifier = Modifier.fillMaxWidth(), maxLines = 3)
+                Text("سوابق تعمیر و سرویس", fontWeight = FontWeight.Bold)
+                for (i in 0 until repairs.length()) {
+                    val repair = repairs.optJSONObject(i) ?: continue
+                    TextButton(onClick = {
+                        selectedRepair = repair.optString("id")
+                        repairStatus = repair.optString("status")
+                        repairCost = repair.optString("cost_toman", "0")
+                        technicianNotes = repair.optString("technician_notes")
+                    }) {
+                        Text("درخواست " + repair.optInt("id") + " • " + repair.optString("status") +
+                            " • " + repair.optString("description"))
+                    }
+                }
+                if (selectedRepair.toIntOrNull() != null) {
+                    Text("به‌روزرسانی درخواست انتخاب‌شده", fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(selected = repairStatus == "in_progress", onClick = { repairStatus = "in_progress" }, label = { Text("در حال انجام") })
+                        FilterChip(selected = repairStatus == "completed", onClick = { repairStatus = "completed" }, label = { Text("تکمیل شد") })
+                        FilterChip(selected = repairStatus == "cancelled", onClick = { repairStatus = "cancelled" }, label = { Text("لغو") })
+                    }
+                    OutlinedTextField(repairCost, { repairCost = it.normalizedDigits().filter(Char::isDigit) },
+                        label = { Text("هزینه تعمیر (تومان)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedTextField(technicianNotes, { technicianNotes = it },
+                        label = { Text("گزارش فنی و قطعه تعویض‌شده") }, modifier = Modifier.fillMaxWidth(), maxLines = 3)
+                    Button(enabled = !busy && (repairCost.toLongOrNull() ?: -1) >= 0, onClick = {
+                        scope.launch {
+                            busy = true
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    apiRequest(apiUrl, "/v1/repairs/" + selectedRepair, "PATCH", token,
+                                        JSONObject().put("status", repairStatus)
+                                            .put("cost_toman", repairCost.toLong())
+                                            .put("technician_notes", technicianNotes.trim()))
+                                }
+                                message = "وضعیت تعمیر و گزارش فنی ثبت شد."
+                                loadRepairs(selectedDevice); refresh()
+                            } catch (e: Exception) { message = e.message ?: "به‌روزرسانی تعمیر ناموفق بود." }
+                            finally { busy = false }
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("ثبت نتیجه تعمیر") }
+                }
                 Button(enabled = !busy && issue.trim().length >= 3 && selectedDevice.toIntOrNull() != null,
                     onClick = {
                         scope.launch {
