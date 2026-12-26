@@ -239,7 +239,7 @@ def profit_loss_report(
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
-    """Accrual-style operational summary based on recorded sales and expenses."""
+    """Operational P&L plus payment-channel and cash-movement reconciliation."""
     if user.role not in {"owner", "branch_manager", "accountant"}:
         raise HTTPException(status_code=403, detail="مشاهده گزارش مالی برای نقش شما مجاز نیست.")
     if end_date < start_date:
@@ -257,8 +257,10 @@ def profit_loss_report(
         branch_ids = allowed
     if not branch_ids:
         return {"start_date": start_date.isoformat(), "end_date": end_date.isoformat(),
-                "branch_count": 0, "sales_toman": 0, "expenses_toman": 0,
-                "net_result_toman": 0, "branches": []}
+                "branch_count": 0, "sales_toman": 0, "cash_sales_toman": 0,
+                "card_sales_toman": 0, "expenses_toman": 0, "cash_expenses_toman": 0,
+                "card_expenses_toman": 0, "deposits_toman": 0, "withdrawals_toman": 0,
+                "cash_net_movement_toman": 0, "net_result_toman": 0, "branches": []}
 
     start_local = datetime.combine(start_date, time.min, tzinfo=ZoneInfo("Asia/Tehran"))
     end_exclusive_local = datetime.combine(end_date + timedelta(days=1), time.min,
@@ -266,28 +268,56 @@ def profit_loss_report(
     start_utc = start_local.astimezone(timezone.utc)
     end_utc = end_exclusive_local.astimezone(timezone.utc)
 
-    def sum_amount(model, branch_filter):
+    def total(model, *filters):
         value = db.scalar(select(func.coalesce(func.sum(model.amount_toman), 0)).where(
-            model.branch_id.in_(branch_ids), branch_filter,
-            model.created_at >= start_utc, model.created_at < end_utc))
+            model.branch_id.in_(branch_ids), model.created_at >= start_utc,
+            model.created_at < end_utc, *filters))
         return int(value or 0)
 
-    total_sales = sum_amount(Sale, Sale.amount_toman > 0)
-    total_expenses = sum_amount(Expense, Expense.amount_toman > 0)
+    totals = {
+        "cash_sales_toman": total(Sale, Sale.payment_method == "cash"),
+        "card_sales_toman": total(Sale, Sale.payment_method == "card"),
+        "cash_expenses_toman": total(Expense, Expense.payment_method == "cash"),
+        "card_expenses_toman": total(Expense, Expense.payment_method == "card"),
+        "deposits_toman": total(CashMovement, CashMovement.movement_type == "deposit"),
+        "withdrawals_toman": total(CashMovement, CashMovement.movement_type == "withdrawal"),
+    }
+    totals["sales_toman"] = totals["cash_sales_toman"] + totals["card_sales_toman"]
+    totals["expenses_toman"] = totals["cash_expenses_toman"] + totals["card_expenses_toman"]
+    totals["net_result_toman"] = totals["sales_toman"] - totals["expenses_toman"]
+    totals["cash_net_movement_toman"] = (
+        totals["cash_sales_toman"] - totals["cash_expenses_toman"]
+        + totals["deposits_toman"] - totals["withdrawals_toman"]
+    )
+
     rows = []
     branches = db.scalars(select(Branch).where(Branch.id.in_(branch_ids)).order_by(Branch.id)).all()
     for branch in branches:
-        branch_sales = int(db.scalar(select(func.coalesce(func.sum(Sale.amount_toman), 0)).where(
-            Sale.branch_id == branch.id, Sale.created_at >= start_utc, Sale.created_at < end_utc)) or 0)
-        branch_expenses = int(db.scalar(select(func.coalesce(func.sum(Expense.amount_toman), 0)).where(
-            Expense.branch_id == branch.id, Expense.created_at >= start_utc, Expense.created_at < end_utc)) or 0)
-        rows.append({"branch_id": branch.id, "branch_name": branch.name,
-                     "sales_toman": branch_sales, "expenses_toman": branch_expenses,
-                     "net_result_toman": branch_sales - branch_expenses})
+        def branch_total(model, *filters):
+            value = db.scalar(select(func.coalesce(func.sum(model.amount_toman), 0)).where(
+                model.branch_id == branch.id, model.created_at >= start_utc,
+                model.created_at < end_utc, *filters))
+            return int(value or 0)
+        cash_sales = branch_total(Sale, Sale.payment_method == "cash")
+        card_sales = branch_total(Sale, Sale.payment_method == "card")
+        cash_expenses = branch_total(Expense, Expense.payment_method == "cash")
+        card_expenses = branch_total(Expense, Expense.payment_method == "card")
+        deposits = branch_total(CashMovement, CashMovement.movement_type == "deposit")
+        withdrawals = branch_total(CashMovement, CashMovement.movement_type == "withdrawal")
+        sales = cash_sales + card_sales
+        expenses = cash_expenses + card_expenses
+        rows.append({
+            "branch_id": branch.id, "branch_name": branch.name,
+            "cash_sales_toman": cash_sales, "card_sales_toman": card_sales,
+            "sales_toman": sales, "cash_expenses_toman": cash_expenses,
+            "card_expenses_toman": card_expenses, "expenses_toman": expenses,
+            "deposits_toman": deposits, "withdrawals_toman": withdrawals,
+            "cash_net_movement_toman": cash_sales - cash_expenses + deposits - withdrawals,
+            "net_result_toman": sales - expenses,
+        })
     return {"start_date": start_date.isoformat(), "end_date": end_date.isoformat(),
-            "branch_count": len(branch_ids), "sales_toman": total_sales,
-            "expenses_toman": total_expenses,
-            "net_result_toman": total_sales - total_expenses, "branches": rows}
+            "branch_count": len(branch_ids), **totals, "branches": rows}
+
 
 @router.get("/inventory")
 def list_inventory(branch_id: int = Query(ge=1, le=9),
@@ -389,38 +419,49 @@ def export_profit_loss_excel(
     sheet = workbook.active
     sheet.title = "گزارش مالی"
     sheet.sheet_view.rightToLeft = True
-    sheet.merge_cells("A1:E1")
-    sheet["A1"] = "گزارش مالی مهدیار"
+    sheet.merge_cells("A1:K1")
+    sheet["A1"] = "گزارش جامع مالی مهدیار"
     sheet["A1"].font = Font(name="Arial", size=16, bold=True, color="FFFFFF")
     sheet["A1"].fill = PatternFill("solid", fgColor="17283F")
     sheet["A1"].alignment = Alignment(horizontal="center", vertical="center")
     sheet.row_dimensions[1].height = 30
-    sheet.merge_cells("A2:E2")
-    sheet["A2"] = f"بازه گزارش: {start_date.isoformat()} تا {end_date.isoformat()}"
+    sheet.merge_cells("A2:K2")
+    sheet["A2"] = f"بازه گزارش: {start_date.isoformat()} تا {end_date.isoformat()} | مبالغ به تومان"
     sheet["A2"].alignment = Alignment(horizontal="right")
-    sheet.append(["شعبه", "مجموع فروش (تومان)", "مجموع هزینه (تومان)", "نتیجه خالص (تومان)", "وضعیت"])
+    headers = ["شعبه", "فروش نقدی", "فروش کارت‌خوان", "جمع فروش",
+               "هزینه نقدی", "هزینه کارت", "جمع هزینه", "واریز صندوق",
+               "برداشت صندوق", "گردش خالص نقدی", "سود/زیان عملیاتی"]
+    sheet.append(headers)
     for cell in sheet[3]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="31516F")
-        cell.alignment = Alignment(horizontal="center")
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
     for row in report["branches"]:
-        net = row["net_result_toman"]
-        sheet.append([row["branch_name"], row["sales_toman"], row["expenses_toman"],
-                      net, "سود" if net >= 0 else "زیان"])
+        sheet.append([
+            row["branch_name"], row["cash_sales_toman"], row["card_sales_toman"],
+            row["sales_toman"], row["cash_expenses_toman"], row["card_expenses_toman"],
+            row["expenses_toman"], row["deposits_toman"], row["withdrawals_toman"],
+            row["cash_net_movement_toman"], row["net_result_toman"],
+        ])
     total_row = sheet.max_row + 1
-    sheet.append(["جمع کل", report["sales_toman"], report["expenses_toman"],
-                  report["net_result_toman"], ""])
+    sheet.append([
+        "جمع کل", report["cash_sales_toman"], report["card_sales_toman"],
+        report["sales_toman"], report["cash_expenses_toman"], report["card_expenses_toman"],
+        report["expenses_toman"], report["deposits_toman"], report["withdrawals_toman"],
+        report["cash_net_movement_toman"], report["net_result_toman"],
+    ])
     for cell in sheet[total_row]:
         cell.font = Font(bold=True)
         cell.fill = PatternFill("solid", fgColor="E8EEF4")
-    for row in sheet.iter_rows(min_row=4, min_col=2, max_col=4):
+    for row in sheet.iter_rows(min_row=4, min_col=2, max_col=11):
         for cell in row:
-            cell.number_format = '#,##0'
+            cell.number_format = '#,##0;[Red](#,##0)'
             cell.alignment = Alignment(horizontal="center")
-    for column, width in {"A": 28, "B": 24, "C": 24, "D": 24, "E": 14}.items():
-        sheet.column_dimensions[column].width = width
+    widths = [24, 18, 20, 18, 18, 18, 18, 18, 18, 20, 22]
+    for index, width in enumerate(widths, start=1):
+        sheet.column_dimensions[chr(64 + index)].width = width
     sheet.freeze_panes = "A4"
-    sheet.auto_filter.ref = f"A3:E{max(3, total_row - 1)}"
+    sheet.auto_filter.ref = f"A3:K{max(3, total_row - 1)}"
     sheet.sheet_properties.pageSetUpPr.fitToPage = True
     sheet.page_setup.orientation = "landscape"
     sheet.page_setup.paperSize = sheet.PAPERSIZE_A4
@@ -428,6 +469,7 @@ def export_profit_loss_excel(
     sheet.page_setup.fitToHeight = 0
     sheet.print_title_rows = "1:3"
     sheet.sheet_properties.pageSetUpPr.autoPageBreaks = False
+    sheet.sheet_properties.pageSetUpPr.fitToPage = True
     output = BytesIO()
     workbook.save(output)
     output.seek(0)
