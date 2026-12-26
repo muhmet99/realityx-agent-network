@@ -101,6 +101,61 @@ private fun apiRequest(baseUrl: String, path: String, method: String = "GET",
 
 
 
+private object SecureTokenStore {
+    private const val KEY_ALIAS = "mahdyar_access_token_v1"
+    private const val PREFS = "mahdyar_secure"
+    private const val IV_KEY = "token_iv"
+    private const val DATA_KEY = "token_data"
+
+    private fun secretKey(): javax.crypto.SecretKey {
+        val store = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val existing = store.getKey(KEY_ALIAS, null) as? javax.crypto.SecretKey
+        if (existing != null) return existing
+        val generator = javax.crypto.KeyGenerator.getInstance(
+            android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore"
+        )
+        generator.init(android.security.keystore.KeyGenParameterSpec.Builder(
+            KEY_ALIAS,
+            android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or
+                android.security.keystore.KeyProperties.PURPOSE_DECRYPT
+        ).setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setRandomizedEncryptionRequired(true).build())
+        return generator.generateKey()
+    }
+
+    fun save(context: Context, token: String) {
+        if (token.isBlank()) { clear(context); return }
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, secretKey())
+        val encrypted = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(IV_KEY, android.util.Base64.encodeToString(cipher.iv, android.util.Base64.NO_WRAP))
+            .putString(DATA_KEY, android.util.Base64.encodeToString(encrypted, android.util.Base64.NO_WRAP))
+            .apply()
+    }
+
+    fun load(context: Context): String? {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val ivText = prefs.getString(IV_KEY, null) ?: return null
+        val dataText = prefs.getString(DATA_KEY, null) ?: return null
+        return try {
+            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(javax.crypto.Cipher.DECRYPT_MODE, secretKey(),
+                javax.crypto.spec.GCMParameterSpec(128, android.util.Base64.decode(ivText, android.util.Base64.NO_WRAP)))
+            String(cipher.doFinal(android.util.Base64.decode(dataText, android.util.Base64.NO_WRAP)), Charsets.UTF_8)
+        } catch (_: Exception) {
+            clear(context)
+            null
+        }
+    }
+
+    fun clear(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .remove(IV_KEY).remove(DATA_KEY).apply()
+    }
+}
+
 private fun apiDownload(baseUrl: String, path: String, accessToken: String): ByteArray {
     val connection = (URL(baseUrl.trimEnd('/') + path).openConnection() as HttpURLConnection).apply {
         requestMethod = "GET"
@@ -315,8 +370,7 @@ private fun VoiceAssistantScreen(
 private fun MahdyarApp(context: Context) {
     val prefs = remember { context.getSharedPreferences("mahdyar", Context.MODE_PRIVATE) }
     var apiUrl by remember { mutableStateOf(prefs.getString("api_url", "") ?: "") }
-    // Access tokens intentionally stay in memory only; the user signs in again after app restart.
-    var token by remember { mutableStateOf("") }
+    var token by remember { mutableStateOf(SecureTokenStore.load(context).orEmpty()) }
     var urlDraft by remember { mutableStateOf(apiUrl) }
     var settingsOpen by remember { mutableStateOf(false) }
     var loginOpen by remember { mutableStateOf(false) }
@@ -335,6 +389,35 @@ private fun MahdyarApp(context: Context) {
     val scope = rememberCoroutineScope()
     var branches by remember { mutableStateOf((1..9).map { BranchUi(it, "شعبه $it", "در انتظار دریافت از سرور") }) }
     var dashboardData by remember { mutableStateOf(JSONObject()) }
+
+    LaunchedEffect(apiUrl) {
+        if (token.isNotBlank() && apiUrl.startsWith("https://")) {
+            try {
+                val me = withContext(Dispatchers.IO) { apiRequest(apiUrl, "/v1/auth/me", accessToken = token) }
+                signedInUser = me
+                if (me.optBoolean("must_change_password")) changePasswordOpen = true
+                val loaded = withContext(Dispatchers.IO) {
+                    val branchResponse = apiRequest(apiUrl, "/v1/branches", accessToken = token)
+                    val dashboardResponse = if (me.optString("role") in setOf("owner", "branch_manager", "accountant"))
+                        apiRequest(apiUrl, "/v1/dashboard", accessToken = token) else JSONObject()
+                    Pair(branchResponse, dashboardResponse)
+                }
+                val array = loaded.first.optJSONArray("branches")
+                if (array != null) branches = (0 until array.length()).map { index ->
+                    val item = array.getJSONObject(index)
+                    BranchUi(item.getInt("id"), item.getString("name"), "دریافت‌شده از سرور")
+                }
+                dashboardData = loaded.second
+                serverStatus = "نشست قبلی بازیابی شد"
+            } catch (_: Exception) {
+                SecureTokenStore.clear(context)
+                token = ""
+                signedInUser = JSONObject()
+                serverStatus = "نشست قبلی منقضی شده؛ دوباره وارد شوید"
+                loginOpen = apiUrl.isNotBlank()
+            }
+        }
+    }
 
     MaterialTheme(colorScheme = darkColorScheme(
         primary = Color(0xFFD8B875), onPrimary = Color(0xFF202014),
@@ -442,6 +525,7 @@ private fun MahdyarApp(context: Context) {
                             if (token.isNotBlank()) {
                                 try { withContext(Dispatchers.IO) { apiRequest(apiUrl, "/v1/auth/logout", "POST", token, JSONObject()) } } catch (_: Exception) {}
                             }
+                            SecureTokenStore.clear(context)
                             token = ""; signedInUser = JSONObject(); loginOpen = apiUrl.isNotBlank(); passwordDraft = ""
                         }
                     }
@@ -461,6 +545,10 @@ private fun MahdyarApp(context: Context) {
                         TextButton(onClick = {
                             val normalized = urlDraft.trim().trimEnd('/')
                             if (normalized.startsWith("https://")) {
+                                if (normalized != apiUrl) {
+                                    SecureTokenStore.clear(context)
+                                    token = ""; signedInUser = JSONObject()
+                                }
                                 apiUrl = normalized
                                 prefs.edit().putString("api_url", apiUrl).apply()
                                 settingsOpen = false
@@ -496,6 +584,7 @@ private fun MahdyarApp(context: Context) {
                                     }
                                     val loginUser = result.optJSONObject("user") ?: JSONObject()
                                     token = result.getString("access_token")
+                                    SecureTokenStore.save(context, token)
                                     signedInUser = loginUser
                                     loginOpen = false
                                     serverStatus = "ورود موفق؛ اتصال برقرار است"
@@ -553,6 +642,7 @@ private fun MahdyarApp(context: Context) {
                                         apiRequest(apiUrl, "/v1/auth/change-password", "POST", token,
                                             JSONObject().put("current_password", currentPasswordDraft).put("new_password", newPasswordDraft))
                                     }
+                                    SecureTokenStore.clear(context)
                                     token = ""; signedInUser = JSONObject(); changePasswordOpen = false
                                     loginOpen = true; currentPasswordDraft = ""; newPasswordDraft = ""
                                     loginError = "رمز تغییر کرد؛ لطفاً دوباره وارد شوید."
