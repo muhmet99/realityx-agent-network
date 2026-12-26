@@ -23,6 +23,18 @@ class StaffMessage(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     replied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
+class OwnerNotification(Base):
+    __tablename__ = "owner_notifications"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    owner_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    message_id: Mapped[int] = mapped_column(ForeignKey("staff_messages.id"), index=True)
+    title: Mapped[str] = mapped_column(String(180))
+    body: Mapped[str] = mapped_column(String(500))
+    branch_id: Mapped[int] = mapped_column(ForeignKey("branches.id"), index=True)
+    sender_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    is_read: Mapped[bool] = mapped_column(default=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 class Announcement(Base):
     __tablename__ = "announcements"
@@ -66,9 +78,16 @@ def send_message(data: MessageInput, user: User = Depends(current_user), db: Ses
     row = StaffMessage(sender_id=user.id, branch_id=data.branch_id,
                        subject=data.subject.strip(), body=data.body.strip())
     db.add(row)
+    db.flush()
+    owners = db.scalars(select(User).where(User.role == "owner", User.is_active.is_(True))).all()
+    for owner in owners:
+        db.add(OwnerNotification(owner_id=owner.id, message_id=row.id, branch_id=row.branch_id,
+                                 sender_id=user.id, title=f"پیام جدید از {user.username}",
+                                 body=row.subject))
     db.commit()
     db.refresh(row)
-    return {"id": row.id, "status": row.status, "created_at": row.created_at.isoformat()}
+    return {"id": row.id, "status": row.status, "created_at": row.created_at.isoformat(),
+            "owner_notifications_created": len(owners)}
 
 
 @router.get("/internal/messages")
@@ -99,6 +118,36 @@ def reply_message(message_id: int, data: ReplyInput,
     db.commit()
     return {"id": row.id, "status": row.status}
 
+@router.get("/notifications")
+def list_notifications(limit: int = Query(default=50, ge=1, le=200),
+                       user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if user.role != "owner":
+        raise HTTPException(status_code=403, detail="این صندوق اعلان فقط برای مدیر کل است.")
+    rows = db.scalars(select(OwnerNotification).where(
+        OwnerNotification.owner_id == user.id).order_by(
+        OwnerNotification.created_at.desc()).limit(limit)).all()
+    unread_count = db.scalar(select(OwnerNotification.id).where(
+        OwnerNotification.owner_id == user.id, OwnerNotification.is_read.is_(False)))
+    return {"unread_count": sum(1 for row in rows if not row.is_read), "notifications": [
+        {"id": row.id, "message_id": row.message_id, "branch_id": row.branch_id,
+         "sender_id": row.sender_id, "title": row.title, "body": row.body,
+         "is_read": row.is_read, "created_at": row.created_at.isoformat()}
+        for row in rows]}
+
+@router.post("/notifications/{notification_id}/read")
+def mark_notification_read(notification_id: int, user: User = Depends(current_user),
+                           db: Session = Depends(get_db)):
+    if user.role != "owner":
+        raise HTTPException(status_code=403, detail="این صندوق اعلان فقط برای مدیر کل است.")
+    row = db.scalar(select(OwnerNotification).where(
+        OwnerNotification.id == notification_id, OwnerNotification.owner_id == user.id))
+    if row is None:
+        raise HTTPException(status_code=404, detail="اعلان پیدا نشد.")
+    if not row.is_read:
+        row.is_read = True
+        row.read_at = datetime.now(timezone.utc)
+        db.commit()
+    return {"id": row.id, "is_read": True}
 
 @router.post("/announcements", status_code=201)
 def create_announcement(data: AnnouncementInput,
