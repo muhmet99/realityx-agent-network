@@ -162,10 +162,11 @@ def login(data: LoginInput, db: Session = Depends(get_db)):
         raise HTTPException(status_code=401, detail="نام کاربری یا رمز عبور اشتباه است.")
     if not user.is_active:
         raise HTTPException(status_code=403, detail="این حساب غیرفعال است.")
+    access_token = create_access_token(user, db)
     db.add(AuditEvent(actor_user_id=user.id, action="login_success"))
     db.commit()
     return {
-        "access_token": create_access_token(user, db), "token_type": "bearer",
+        "access_token": access_token, "token_type": "bearer",
         "expires_in": ACCESS_TOKEN_MINUTES * 60,
         "must_change_password": user.must_change_password,
         "user": {"id": user.id, "username": user.username, "role": user.role,
@@ -195,7 +196,9 @@ def change_password(data: ChangePasswordInput, user: User = Depends(current_user
 def create_user(data: CreateUserInput, owner: User = Depends(require_owner), db: Session = Depends(get_db)):
     if db.scalar(select(User).where(User.username == data.username)):
         raise HTTPException(status_code=409, detail="این نام کاربری قبلاً استفاده شده است.")
-    branches = list(db.scalars(select(Branch).where(Branch.id.in_(data.branch_ids))).all()) if data.branch_ids else []
+    if not data.branch_ids:
+        raise HTTPException(status_code=400, detail="برای هر حساب کارمندی باید حداقل یک شعبه تعیین شود.")
+    branches = list(db.scalars(select(Branch).where(Branch.id.in_(data.branch_ids))).all())
     if len(branches) != len(set(data.branch_ids)):
         raise HTTPException(status_code=400, detail="شناسه یکی از شعب معتبر نیست.")
     user = User(username=data.username, password_hash=hash_password(data.password),
@@ -249,10 +252,12 @@ def update_user(user_id: str, data: UserUpdateInput, owner: User = Depends(requi
         raise HTTPException(status_code=404, detail="حساب پیدا نشد.")
     if user.role == "owner":
         raise HTTPException(status_code=400, detail="تغییر حساب مالک از این مسیر مجاز نیست.")
-    changes = data.model_dump(exclude_unset=True)
+    changes = data.model_dump(exclude_unset=True, exclude_none=True)
     if "branch_ids" in changes:
         ids = changes.pop("branch_ids")
-        branches = list(db.scalars(select(Branch).where(Branch.id.in_(ids))).all()) if ids else []
+        if not ids:
+            raise HTTPException(status_code=400, detail="برای هر حساب کارمندی باید حداقل یک شعبه تعیین شود.")
+        branches = list(db.scalars(select(Branch).where(Branch.id.in_(ids))).all())
         if len(branches) != len(set(ids)):
             raise HTTPException(status_code=400, detail="شناسه یکی از شعب معتبر نیست.")
         user.branches = branches
