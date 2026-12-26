@@ -10,6 +10,8 @@ def test_communications_routes_are_registered():
         assert "/v1/internal/messages" in paths
         assert "/v1/internal/messages/{message_id}/reply" in paths
         assert "/v1/announcements" in paths
+        assert "/v1/announcements/direct" in paths
+        assert "/v1/reports/profit-loss.xlsx" in paths
         assert "/v1/announcements/{announcement_id}/ack" in paths
         assert "/v1/notifications" in paths
         assert "/v1/notifications/{notification_id}/read" in paths
@@ -48,3 +50,52 @@ def test_bulk_announcement_is_atomic_and_branch_scoped():
         })
         assert all_branches.status_code == 201
         assert all_branches.json()["created_count"] == 9
+
+        # The financial workbook is generated server-side and remains owner-scoped.
+        workbook = client.get(
+            "/v1/reports/profit-loss.xlsx?start_date=2026-12-01&end_date=2026-12-26",
+            headers=owner_headers,
+        )
+        assert workbook.status_code == 200
+        assert workbook.headers["content-type"].startswith(
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+        assert workbook.content[:2] == b"PK"
+
+        created_user = client.post("/v1/auth/users", headers=owner_headers, json={
+            "username": "ci-branch-staff", "password": "Staff-initial-password-123!",
+            "role": "staff", "branch_ids": [1],
+        })
+        assert created_user.status_code == 201
+        staff_id = created_user.json()["id"]
+        direct = client.post("/v1/announcements/direct", headers=owner_headers, json={
+            "user_id": staff_id, "title": "پیام خصوصی", "body": "فقط برای همین کارمند",
+        })
+        assert direct.status_code == 201
+        direct_id = direct.json()["id"]
+
+        staff_login = client.post("/v1/auth/login", json={
+            "username": "ci-branch-staff", "password": "Staff-initial-password-123!",
+        })
+        assert staff_login.status_code == 200
+        staff_headers = {"Authorization": f"Bearer {staff_login.json()['access_token']}"}
+        changed_staff = client.post("/v1/auth/change-password", headers=staff_headers, json={
+            "current_password": "Staff-initial-password-123!",
+            "new_password": "Staff-final-password-456!",
+        })
+        assert changed_staff.status_code == 200
+        staff_login = client.post("/v1/auth/login", json={
+            "username": "ci-branch-staff", "password": "Staff-final-password-456!",
+        })
+        staff_headers = {"Authorization": f"Bearer {staff_login.json()['access_token']}"}
+        visible = client.get("/v1/announcements", headers=staff_headers)
+        assert any(item["id"] == direct_id and item["direct"] for item in visible.json()["announcements"])
+
+        sent = client.post("/v1/internal/messages", headers=staff_headers, json={
+            "subject": "گزارش خرابی دستگاه", "body": "دستگاه شعبه نیاز به بررسی دارد",
+        })
+        assert sent.status_code == 201
+        staff_messages = client.get("/v1/internal/messages", headers=staff_headers)
+        assert staff_messages.status_code == 200
+        assert staff_messages.json()["messages"][0]["branch_id"] == 1
+        assert staff_messages.json()["messages"][0]["branch_name"]
