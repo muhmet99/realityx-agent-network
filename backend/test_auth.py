@@ -60,6 +60,24 @@ def test_first_login_password_rotation_and_owner_session_controls():
             "category": "supplies",
         })
         assert expense.status_code == 201
+
+        card_sale = client.post("/v1/sales", headers=owner_headers, json={
+            "branch_id": 1, "amount_toman": 75000, "payment_method": "card",
+        })
+        assert card_sale.status_code == 201
+        card_expense = client.post("/v1/expenses", headers=owner_headers, json={
+            "branch_id": 1, "amount_toman": 10000, "payment_method": "card",
+            "category": "fees",
+        })
+        assert card_expense.status_code == 201
+        deposit = client.post("/v1/cash-movements", headers=owner_headers, json={
+            "branch_id": 1, "movement_type": "deposit", "amount_toman": 50000,
+        })
+        assert deposit.status_code == 201
+        withdrawal = client.post("/v1/cash-movements", headers=owner_headers, json={
+            "branch_id": 1, "movement_type": "withdrawal", "amount_toman": 10000,
+        })
+        assert withdrawal.status_code == 201
         from datetime import date
         report = client.get("/v1/reports/profit-loss", headers=owner_headers,
                             params={"start_date": date.today().isoformat(),
@@ -67,6 +85,16 @@ def test_first_login_password_rotation_and_owner_session_controls():
         assert report.status_code == 200
         assert report.json()["sales_toman"] >= 125000
         assert report.json()["expenses_toman"] >= 25000
+        assert report.json()["cash_sales_toman"] >= 125000
+        assert report.json()["card_sales_toman"] >= 75000
+        assert report.json()["cash_expenses_toman"] >= 25000
+        assert report.json()["card_expenses_toman"] >= 10000
+        assert report.json()["deposits_toman"] >= 50000
+        assert report.json()["withdrawals_toman"] >= 10000
+        assert report.json()["cash_net_movement_toman"] >= 140000
+        branch_report = report.json()["branches"][0]
+        assert branch_report["branch_name"]
+        assert branch_report["cash_net_movement_toman"] >= 140000
 
         # Owner password reset must revoke the employee's existing session.
         reset = client.post(f"/v1/auth/users/{staff_id}/reset-password",
