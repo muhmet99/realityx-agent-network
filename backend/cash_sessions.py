@@ -3,7 +3,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import DateTime, ForeignKey, Integer, String, select, func
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, select, func, text
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from auth import Base, User, current_user, get_db
@@ -14,6 +14,9 @@ router = APIRouter(prefix="/v1", tags=["cash-sessions"])
 
 class CashSession(Base):
     __tablename__ = "cash_sessions"
+    __table_args__ = (Index("uq_cash_session_one_open_per_branch", "branch_id", unique=True,
+                            sqlite_where=text("status = 'open'"),
+                            postgresql_where=text("status = 'open'")),)
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     branch_id: Mapped[int] = mapped_column(ForeignKey("branches.id"), index=True)
     opened_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
