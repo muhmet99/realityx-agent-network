@@ -5,11 +5,15 @@ on:
     branches: [main]
     paths:
       - "backend/**"
+      - "Dockerfile"
+      - "docker-compose.yml"
       - ".github/workflows/backend-ci.yml"
   pull_request:
     branches: [main]
     paths:
       - "backend/**"
+      - "Dockerfile"
+      - "docker-compose.yml"
       - ".github/workflows/backend-ci.yml"
   workflow_dispatch:
 
@@ -32,6 +36,8 @@ jobs:
       - name: Compile Python modules
         working-directory: backend
         run: python -m compileall -q .
+      - name: Build production container image
+        run: docker build --pull -t mahdyar-api:ci .
       - name: Import FastAPI application
         working-directory: backend
         env:
