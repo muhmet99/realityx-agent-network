@@ -1,0 +1,114 @@
+from datetime import datetime, timezone
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy import DateTime, ForeignKey, Integer, String, select, func
+from sqlalchemy.orm import Mapped, Session, mapped_column
+
+from auth import Base, User, current_user, get_db
+from business import Branch, Sale, Expense, CashMovement, require_branch
+
+router = APIRouter(prefix="/v1", tags=["cash-sessions"])
+
+
+class CashSession(Base):
+    __tablename__ = "cash_sessions"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    branch_id: Mapped[int] = mapped_column(ForeignKey("branches.id"), index=True)
+    opened_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    closed_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    status: Mapped[str] = mapped_column(String(12), default="open", index=True)
+    opening_balance_toman: Mapped[int] = mapped_column(Integer)
+    expected_balance_toman: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    counted_balance_toman: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    discrepancy_toman: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class OpenSessionInput(BaseModel):
+    branch_id: int = Field(ge=1, le=9)
+    opening_balance_toman: int = Field(ge=0, le=1_000_000_000_000)
+
+
+class CloseSessionInput(BaseModel):
+    counted_balance_toman: int = Field(ge=0, le=1_000_000_000_000)
+
+
+def cash_access(user: User, branch_id: int, db: Session):
+    require_branch(user, branch_id, db)
+    if user.role not in {"owner", "branch_manager", "accountant"}:
+        raise HTTPException(status_code=403, detail="مدیریت صندوق برای نقش شما مجاز نیست.")
+
+
+def session_expected_balance(session: CashSession, db: Session) -> int:
+    def total(model, *filters):
+        value = db.scalar(select(func.coalesce(func.sum(model.amount_toman), 0)).where(
+            model.branch_id == session.branch_id, model.created_at >= session.opened_at, *filters))
+        return int(value or 0)
+    cash_sales = total(Sale, Sale.payment_method == "cash")
+    cash_expenses = total(Expense, Expense.payment_method == "cash")
+    deposits = total(CashMovement, CashMovement.movement_type == "deposit")
+    withdrawals = total(CashMovement, CashMovement.movement_type == "withdrawal")
+    return session.opening_balance_toman + cash_sales - cash_expenses + deposits - withdrawals
+
+
+@router.post("/cash-sessions/open", status_code=201)
+def open_cash_session(data: OpenSessionInput, user: User = Depends(current_user),
+                      db: Session = Depends(get_db)):
+    cash_access(user, data.branch_id, db)
+    # Lock the branch row on databases that support SELECT FOR UPDATE.
+    db.scalar(select(Branch).where(Branch.id == data.branch_id).with_for_update())
+    existing = db.scalar(select(CashSession).where(
+        CashSession.branch_id == data.branch_id, CashSession.status == "open").with_for_update())
+    if existing is not None:
+        raise HTTPException(status_code=409, detail="برای این شعبه صندوق باز وجود دارد.")
+    row = CashSession(branch_id=data.branch_id, opened_by=user.id,
+                      opening_balance_toman=data.opening_balance_toman)
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "branch_id": row.branch_id, "status": row.status,
+            "opening_balance_toman": row.opening_balance_toman,
+            "opened_at": row.opened_at.isoformat()}
+
+
+@router.get("/cash-sessions")
+def list_cash_sessions(branch_id: int = Query(ge=1, le=9),
+                       limit: int = Query(default=30, ge=1, le=100),
+                       user: User = Depends(current_user), db: Session = Depends(get_db)):
+    cash_access(user, branch_id, db)
+    rows = db.scalars(select(CashSession).where(CashSession.branch_id == branch_id)
+                      .order_by(CashSession.opened_at.desc()).limit(limit)).all()
+    return {"sessions": [{"id": x.id, "status": x.status,
+                          "opening_balance_toman": x.opening_balance_toman,
+                          "expected_balance_toman": x.expected_balance_toman,
+                          "counted_balance_toman": x.counted_balance_toman,
+                          "discrepancy_toman": x.discrepancy_toman,
+                          "opened_at": x.opened_at.isoformat(),
+                          "closed_at": x.closed_at.isoformat() if x.closed_at else None}
+                         for x in rows]}
+
+
+@router.post("/cash-sessions/{session_id}/close")
+def close_cash_session(session_id: int, data: CloseSessionInput,
+                       user: User = Depends(current_user), db: Session = Depends(get_db)):
+    row = db.scalar(select(CashSession).where(CashSession.id == session_id).with_for_update())
+    if row is None:
+        raise HTTPException(status_code=404, detail="شیفت صندوق پیدا نشد.")
+    cash_access(user, row.branch_id, db)
+    if row.status != "open":
+        raise HTTPException(status_code=409, detail="این شیفت صندوق قبلاً بسته شده است.")
+    expected = session_expected_balance(row, db)
+    row.expected_balance_toman = expected
+    row.counted_balance_toman = data.counted_balance_toman
+    row.discrepancy_toman = data.counted_balance_toman - expected
+    row.closed_by = user.id
+    row.closed_at = datetime.now(timezone.utc)
+    row.status = "closed"
+    db.commit()
+    return {"id": row.id, "status": row.status, "expected_balance_toman": expected,
+            "counted_balance_toman": row.counted_balance_toman,
+            "discrepancy_toman": row.discrepancy_toman,
+            "closed_at": row.closed_at.isoformat()}
