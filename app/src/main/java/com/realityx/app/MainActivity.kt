@@ -239,7 +239,7 @@ private fun MahdyarApp(context: Context) {
                         }
                     }
                     MainTab.REPORTS -> ReportsScreen(padding, apiUrl, token)
-                    MainTab.ACCOUNT -> AccountScreen(padding, serverStatus, apiUrl) {
+                    MainTab.ACCOUNT -> AccountScreen(padding, serverStatus, apiUrl, token, signedInUser.optString("role")) {
                         scope.launch {
                             if (token.isNotBlank()) {
                                 try { withContext(Dispatchers.IO) { apiRequest(apiUrl, "/v1/auth/logout", "POST", token, JSONObject()) } } catch (_: Exception) {}
@@ -851,7 +851,7 @@ private fun ReportsScreen(padding: PaddingValues, apiUrl: String, token: String)
 
 
 @Composable
-private fun AccountScreen(padding: PaddingValues, status: String, apiUrl: String, onLogout: () -> Unit) {
+private fun AccountScreen(padding: PaddingValues, status: String, apiUrl: String, token: String, role: String, onLogout: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(padding).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         ScreenHeading("حساب و تنظیمات", "مدیریت حساب اختصاصی و اتصال")
         Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -863,8 +863,143 @@ private fun AccountScreen(padding: PaddingValues, status: String, apiUrl: String
                 Button(onClick = onLogout, modifier = Modifier.fillMaxWidth()) { Text("خروج امن از حساب") }
             }
         }
+        if (role == "owner") UserManagementPanel(apiUrl, token)
         Text("توکن ورود فقط تا پایان اجرای برنامه در حافظه نگهداری می‌شود و در حافظه دائمی گوشی ذخیره نمی‌شود.",
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+
+
+@Composable
+private fun UserManagementPanel(apiUrl: String, token: String) {
+    val scope = rememberCoroutineScope()
+    var users by remember { mutableStateOf(org.json.JSONArray()) }
+    var username by remember { mutableStateOf("") }
+    var initialPassword by remember { mutableStateOf("") }
+    var role by remember { mutableStateOf("staff") }
+    var branchIds by remember { mutableStateOf("1") }
+    var message by remember { mutableStateOf("مدیریت حساب‌های اختصاصی کارکنان") }
+    var busy by remember { mutableStateOf(false) }
+    var resetUserId by remember { mutableStateOf("") }
+    var resetPassword by remember { mutableStateOf("") }
+
+    fun refresh() {
+        scope.launch {
+            busy = true
+            try {
+                users = withContext(Dispatchers.IO) {
+                    apiRequest(apiUrl, "/v1/auth/users", accessToken = token).optJSONArray("users") ?: org.json.JSONArray()
+                }
+                message = "فهرست کاربران به‌روز شد."
+            } catch (e: Exception) { message = e.message ?: "دریافت کاربران ناموفق بود." }
+            finally { busy = false }
+        }
+    }
+    LaunchedEffect(token) { refresh() }
+
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("مدیریت کارکنان و دسترسی‌ها", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                TextButton(onClick = { refresh() }, enabled = !busy) { Text("به‌روزرسانی") }
+            }
+            Text("ایجاد حساب شخصی، تخصیص نقش و شعبه، بازنشانی رمز و قطع دسترسی.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            OutlinedTextField(username, { username = it.trim() }, label = { Text("نام کاربری انگلیسی") },
+                modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(initialPassword, { initialPassword = it },
+                label = { Text("رمز اولیه حداقل ۱۲ نویسه") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            Text("نقش حساب", fontWeight = FontWeight.SemiBold)
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("staff" to "کارمند", "branch_manager" to "مدیر شعبه",
+                    "accountant" to "حسابدار", "warehouse" to "انباردار", "technician" to "تکنسین").forEach { item ->
+                    FilterChip(selected = role == item.first, onClick = { role = item.first }, label = { Text(item.second) })
+                }
+            }
+            OutlinedTextField(branchIds, { branchIds = it.normalizedDigits() },
+                label = { Text("شماره شعب مجاز (مثلاً ۱،۳،۵)") },
+                modifier = Modifier.fillMaxWidth(), singleLine = true)
+            Button(enabled = !busy && username.length >= 3 && initialPassword.length >= 12 &&
+                branchIds.split(Regex("[,،\\s]+")).all { it.toIntOrNull() in 1..9 } &&
+                branchIds.split(Regex("[,،\\s]+")).distinct().size == branchIds.split(Regex("[,،\\s]+")).size,
+                onClick = {
+                    scope.launch {
+                        busy = true
+                        try {
+                            val ids = org.json.JSONArray()
+                            branchIds.split(Regex("[,،\\s]+")).filter { it.isNotBlank() }.forEach { ids.put(it.toInt()) }
+                            withContext(Dispatchers.IO) {
+                                apiRequest(apiUrl, "/v1/auth/users", "POST", token,
+                                    JSONObject().put("username", username).put("password", initialPassword)
+                                        .put("role", role).put("branch_ids", ids))
+                            }
+                            username = ""; initialPassword = ""
+                            message = "حساب ساخته شد؛ کاربر در اولین ورود باید رمز را تغییر دهد."
+                            refresh()
+                        } catch (e: Exception) { message = e.message ?: "ساخت حساب ناموفق بود." }
+                        finally { busy = false }
+                    }
+                }, modifier = Modifier.fillMaxWidth()) { Text("ایجاد حساب کارمند") }
+            Divider()
+            Text(message, color = MaterialTheme.colorScheme.secondary)
+            for (i in 0 until users.length()) {
+                val user = users.optJSONObject(i) ?: continue
+                if (user.optString("role") == "owner") continue
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(user.optString("username"), fontWeight = FontWeight.Bold)
+                        val ids = user.optJSONArray("branch_ids")
+                        val assigned = if (ids == null) "" else (0 until ids.length()).joinToString("،") { ids.optString(it) }
+                        Text("نقش: ${user.optString("role")} • شعب: $assigned • ${if (user.optBoolean("is_active")) "فعال" else "غیرفعال"}")
+                        if (resetUserId == user.optString("id")) {
+                            OutlinedTextField(resetPassword, { resetPassword = it },
+                                label = { Text("رمز جدید حداقل ۱۲ نویسه") }, modifier = Modifier.fillMaxWidth())
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(enabled = resetPassword.length >= 12 && !busy, onClick = {
+                                    scope.launch {
+                                        busy = true
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                apiRequest(apiUrl, "/v1/auth/users/${user.optString("id")}/reset-password",
+                                                    "POST", token, JSONObject().put("new_password", resetPassword))
+                                            }
+                                            resetUserId = ""; resetPassword = ""
+                                            message = "رمز بازنشانی شد؛ تغییر رمز در ورود بعدی اجباری است."
+                                            refresh()
+                                        } catch (e: Exception) { message = e.message ?: "بازنشانی رمز ناموفق بود." }
+                                        finally { busy = false }
+                                    }
+                                }) { Text("ثبت رمز جدید") }
+                                TextButton(onClick = { resetUserId = ""; resetPassword = "" }) { Text("لغو") }
+                            }
+                        } else {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = { resetUserId = user.optString("id"); resetPassword = "" }) {
+                                    Text("بازنشانی رمز")
+                                }
+                                if (user.optBoolean("is_active")) {
+                                    TextButton(onClick = {
+                                        scope.launch {
+                                            busy = true
+                                            try {
+                                                withContext(Dispatchers.IO) {
+                                                    apiRequest(apiUrl, "/v1/auth/users/${user.optString("id")}/deactivate",
+                                                        "PATCH", token, JSONObject())
+                                                }
+                                                message = "دسترسی کاربر قطع شد و نشست‌های فعال لغو شدند."
+                                                refresh()
+                                            } catch (e: Exception) { message = e.message ?: "قطع دسترسی ناموفق بود." }
+                                            finally { busy = false }
+                                        }
+                                    }) { Text("قطع دسترسی", color = MaterialTheme.colorScheme.error) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
