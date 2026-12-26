@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, select
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, select, func
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from auth import Base, User, current_user, get_db
@@ -126,9 +126,9 @@ def list_notifications(limit: int = Query(default=50, ge=1, le=200),
     rows = db.scalars(select(OwnerNotification).where(
         OwnerNotification.owner_id == user.id).order_by(
         OwnerNotification.created_at.desc()).limit(limit)).all()
-    unread_count = db.scalar(select(OwnerNotification.id).where(
-        OwnerNotification.owner_id == user.id, OwnerNotification.is_read.is_(False)))
-    return {"unread_count": sum(1 for row in rows if not row.is_read), "notifications": [
+    unread_count = db.scalar(select(func.count(OwnerNotification.id)).where(
+        OwnerNotification.owner_id == user.id, OwnerNotification.is_read.is_(False))) or 0
+    return {"unread_count": unread_count, "notifications": [
         {"id": row.id, "message_id": row.message_id, "branch_id": row.branch_id,
          "sender_id": row.sender_id, "title": row.title, "body": row.body,
          "is_read": row.is_read, "created_at": row.created_at.isoformat()}
