@@ -36,15 +36,18 @@ class AgentUpdate(BaseModel):
     model: str | None = Field(default=None, max_length=120)
     enabled: bool | None = None
 
-def serialize(agent: AgentRecord):
-    return {"id": agent.id, "name": agent.name, "description": agent.description,
-            "model": agent.model, "enabled": agent.enabled,
-            "created_at": agent.created_at.isoformat() if agent.created_at else None}
+def serialize(agent: AgentRecord, include_prompt: bool = False):
+    result = {"id": agent.id, "name": agent.name, "description": agent.description,
+              "model": agent.model, "enabled": agent.enabled,
+              "created_at": agent.created_at.isoformat() if agent.created_at else None}
+    if include_prompt:
+        result["system_prompt"] = agent.system_prompt
+    return result
 
 @router.get("")
 def owner_list_agents(owner: User = Depends(require_owner), db: Session = Depends(get_db)):
     agents = db.scalars(select(AgentRecord).order_by(AgentRecord.created_at)).all()
-    return {"agents": [serialize(a) for a in agents]}
+    return {"agents": [serialize(a, include_prompt=True) for a in agents]}
 
 @router.post("", status_code=201)
 def add_agent(data: AgentInput, owner: User = Depends(require_owner), db: Session = Depends(get_db)):
