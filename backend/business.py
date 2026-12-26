@@ -487,11 +487,12 @@ def export_profit_loss_excel(
         cell.fill = PatternFill("solid", fgColor="31516F")
         cell.alignment = Alignment(horizontal="center", wrap_text=True)
 
-    branch_names = {b.id: b.name for b in branches}
+    report_branch_ids = [row["branch_id"] for row in report["branches"]]
+    branch_names = {row["branch_id"]: row["branch_name"] for row in report["branches"]}
     records = []
     for model, kind in ((Sale, "فروش"), (Expense, "هزینه"), (CashMovement, "گردش صندوق")):
         rows = db.scalars(select(model).where(
-            model.branch_id.in_(branch_ids), model.created_at >= start_utc,
+            model.branch_id.in_(report_branch_ids), model.created_at >= start_utc,
             model.created_at < end_utc)).all()
         for item in rows:
             stamp = item.created_at
