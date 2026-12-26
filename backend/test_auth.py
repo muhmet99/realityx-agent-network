@@ -51,6 +51,23 @@ def test_first_login_password_rotation_and_owner_session_controls():
         staff_headers = {"Authorization": f"Bearer {staff_login.json()['access_token']}"}
         assert client.get("/v1/agents", headers=staff_headers).status_code == 403
 
+        sale = client.post("/v1/sales", headers=owner_headers, json={
+            "branch_id": 1, "amount_toman": 125000, "payment_method": "cash",
+        })
+        assert sale.status_code == 201
+        expense = client.post("/v1/expenses", headers=owner_headers, json={
+            "branch_id": 1, "amount_toman": 25000, "payment_method": "cash",
+            "category": "supplies",
+        })
+        assert expense.status_code == 201
+        from datetime import date
+        report = client.get("/v1/reports/profit-loss", headers=owner_headers,
+                            params={"start_date": date.today().isoformat(),
+                                    "end_date": date.today().isoformat()})
+        assert report.status_code == 200
+        assert report.json()["sales_toman"] >= 125000
+        assert report.json()["expenses_toman"] >= 25000
+
         # Owner password reset must revoke the employee's existing session.
         reset = client.post(f"/v1/auth/users/{staff_id}/reset-password",
                             headers=owner_headers,
