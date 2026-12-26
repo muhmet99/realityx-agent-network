@@ -32,3 +32,10 @@ jobs:
       - name: Compile Python modules
         working-directory: backend
         run: python -m compileall -q .
+      - name: Import FastAPI application
+        working-directory: backend
+        env:
+          JWT_SECRET: ci-only-test-secret-not-for-production
+          APP_ENV: test
+          DATABASE_URL: sqlite:///./ci-test.db
+        run: python -c "from main import app; assert any(route.path == '/health' for route in app.routes)"
