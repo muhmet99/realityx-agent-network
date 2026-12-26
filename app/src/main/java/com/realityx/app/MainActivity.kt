@@ -74,7 +74,7 @@ private fun RealityXApp(context: Context) {
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("آدرس سرور را در تنظیمات وارد کنید") }
     val scope = rememberCoroutineScope()
-    val messages = remember { mutableStateListOf(ChatMessage("سلام! من REALITYX هستم. برای شروع، آدرس سرور را در تنظیمات ثبت کن.", false)) }
+    val messages = remember { mutableStateListOf(ChatMessage("سلام! من مهدیار هستم. برای شروع، آدرس سرور را در تنظیمات ثبت کن.", false)) }
 
     LaunchedEffect(apiUrl, accessToken) {
         if (apiUrl.startsWith("https://")) {
@@ -99,7 +99,7 @@ private fun RealityXApp(context: Context) {
                 TopAppBar(
                     title = {
                         Column {
-                            Text("REALITYX")
+                            Text("مهدیار")
                             Text(status, style = MaterialTheme.typography.labelSmall)
                         }
                     },
@@ -203,7 +203,7 @@ private fun RealityXApp(context: Context) {
         if (showSettings) {
             AlertDialog(
                 onDismissRequest = { showSettings = false },
-                title = { Text("اتصال به سرور REALITYX") },
+                title = { Text("اتصال به سرور مهدیار") },
                 text = {
                     Column {
                         Text("آدرس HTTPS سرور مستقرشده را وارد کن؛ برای نمونه https://your-service.onrender.com")
