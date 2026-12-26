@@ -604,7 +604,7 @@ private fun OperationsScreen(
 
     Column(Modifier.fillMaxSize().padding(padding).padding(18.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         ScreenHeading("عملیات روزانه", "ثبت مستقیم فروش، هزینه و گردش صندوق")
-        if (role in setOf("owner", "branch_manager", "warehouse", "staff")) {
+        if (role in setOf("owner", "branch_manager", "warehouse")) {
             OutlinedButton(onClick = { inventoryMode = !inventoryMode }, modifier = Modifier.fillMaxWidth()) { Text(if (inventoryMode) "بستن انبار" else "مدیریت موجودی انبار") }
             if (inventoryMode) InventoryPanel(apiUrl, token, branches, role)
         }
