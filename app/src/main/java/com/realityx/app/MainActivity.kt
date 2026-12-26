@@ -923,13 +923,19 @@ private fun CommunicationsScreen(
                     val a = apiRequest(apiUrl, "/v1/announcements", accessToken = token)
                     val n = if (isOwner) apiRequest(apiUrl, "/v1/notifications", accessToken = token) else JSONObject()
                     val u = if (isOwner) apiRequest(apiUrl, "/v1/auth/users", accessToken = token) else JSONObject()
-                    arrayOf(m, a, n, u)
+                    val contact = apiRequest(apiUrl, "/v1/manager-contact", accessToken = token)
+                    arrayOf(m, a, n, u, contact)
                 }
                 messages = data[0].optJSONArray("messages") ?: org.json.JSONArray()
                 announcements = data[1].optJSONArray("announcements") ?: org.json.JSONArray()
                 notifications = data[2].optJSONArray("notifications") ?: org.json.JSONArray()
                 unread = data[2].optInt("unread_count")
                 staffUsers = data[3].optJSONArray("users") ?: org.json.JSONArray()
+                val centralPhone = data[4].optString("phone_number")
+                if (centralPhone.isNotBlank()) {
+                    managerPhone = centralPhone
+                    phonePrefs.edit().putString("manager_phone", centralPhone).apply()
+                }
                 status = "اطلاعات ارتباطات به‌روز شد"
             } catch (e: Exception) { status = e.message ?: "دریافت اطلاعات ناموفق بود" }
             finally { busy = false }
@@ -990,6 +996,27 @@ private fun CommunicationsScreen(
                             }
                         }
                     }
+                }
+            }
+            Card {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("شماره تماس مرکزی مدیریت", fontWeight = FontWeight.Bold)
+                    OutlinedTextField(managerPhone, { managerPhone = it }, label = { Text("شماره تماس با پیش‌شماره کشور") },
+                        modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedButton(enabled = !busy && managerPhone.any { it.isDigit() }, onClick = {
+                        scope.launch {
+                            busy = true
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    apiRequest(apiUrl, "/v1/manager-contact", "PUT", token,
+                                        JSONObject().put("phone_number", managerPhone.filter { it.isDigit() || it == '+' }))
+                                }
+                                phonePrefs.edit().putString("manager_phone", managerPhone).apply()
+                                status = "شماره تماس مرکزی برای همه کارکنان ذخیره شد."
+                            } catch (e: Exception) { status = e.message ?: "ذخیره شماره ناموفق بود" }
+                            finally { busy = false }
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("ذخیره شماره تماس برای همه شعب") }
                 }
             }
             Card {
@@ -1079,7 +1106,9 @@ private fun CommunicationsScreen(
                     OutlinedTextField(managerPhone, {
                         managerPhone = it
                         phonePrefs.edit().putString("manager_phone", it).apply()
-                    }, label = { Text("شماره تماس مدیریت") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    }, label = { Text("شماره تماس مدیریت") }, supportingText = {
+                        Text("شماره مرکزی از تنظیمات مدیر دریافت می‌شود؛ در صورت نیاز می‌توانید روی این گوشی اصلاح کنید.")
+                    }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     Button(enabled = managerPhone.any { it.isDigit() }, onClick = {
                         try {
                             context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${managerPhone.trim()}")))
