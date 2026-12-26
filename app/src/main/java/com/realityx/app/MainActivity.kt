@@ -244,8 +244,21 @@ private fun MahdyarApp(context: Context) {
                                         apiRequest(apiUrl, "/v1/auth/login", "POST", body = JSONObject()
                                             .put("username", usernameDraft.trim()).put("password", passwordDraft))
                                     }
+                                    val loginUser = result.optJSONObject("user") ?: JSONObject()
+                                    val loginRole = loginUser.optString("role")
+                                    val roleAllowed = if (BuildConfig.APP_EDITION == "manager") {
+                                        loginRole in setOf("owner", "branch_manager", "accountant", "warehouse")
+                                    } else {
+                                        loginRole in setOf("staff", "technician")
+                                    }
+                                    if (!roleAllowed) {
+                                        throw IllegalStateException(
+                                            if (BuildConfig.APP_EDITION == "manager") "این حساب برای نسخه کارکنان است."
+                                            else "این حساب برای نسخه مدیریت است."
+                                        )
+                                    }
                                     token = result.getString("access_token")
-                                    signedInUser = result.optJSONObject("user") ?: JSONObject()
+                                    signedInUser = loginUser
                                     loginOpen = false
                                     serverStatus = "ورود موفق؛ اتصال برقرار است"
                                     if (result.optBoolean("must_change_password")) {
