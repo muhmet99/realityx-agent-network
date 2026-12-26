@@ -605,7 +605,7 @@ private fun OperationsScreen(
 
     Column(Modifier.fillMaxSize().padding(padding).padding(18.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         ScreenHeading("عملیات روزانه", "ثبت مستقیم فروش، هزینه و گردش صندوق")
-        if (role in setOf("owner", "branch_manager", "accountant", "warehouse", "technician")) {
+        if (role in setOf("owner", "branch_manager", "accountant", "warehouse", "technician", "staff")) {
             Text("میزکارهای تخصصی", fontWeight = FontWeight.Bold)
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
