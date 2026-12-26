@@ -1,24 +1,40 @@
-# REALITYX — Android Multi-Agent Assistant
+# REALITYX — سامانه هوشمند مدیریت ۹ غرفه فتوکپی
 
-## Product direction
-- Android-first client with Persian (fa) as the initial language.
-- Both interaction modes: text/chat and voice.
-- Cloud-hosted orchestration so additional specialist agents can be registered later.
-- Initial release focuses on a reliable chat client, agent routing contract, and secure backend integration points.
+## جهت محصول
+REALITYX در اولویت نخست یک سامانه ابری فارسی برای مدیریت ۹ غرفه فتوکپی و خدمات چاپ در دادگستری‌ها است. این سامانه دو تجربه Android دارد: اپ مدیر و اپ کارکنان. ایجنت چندعاملی به داده‌های سامانه متصل می‌شود و گزارش‌گیری و تحلیل مدیریتی را انجام می‌دهد.
 
-## MVP milestones
-1. Repository and Android project foundation.
-2. Android UI: chat, agent selector, settings, connection state.
-3. Backend API contract and multi-agent orchestration service.
-4. Voice input/output integration behind provider interfaces.
-5. Authentication, secrets management, logging, and error handling.
-6. CI build, APK artifact, and installation guide.
+مشخصات کامل نیازمندی‌ها در `docs/BUSINESS_MANAGEMENT_SPEC_FA.md` ثبت شده است.
 
-## Architecture principles
-- Keep Android UI, domain logic, and network/data layers separate.
-- Keep agent capabilities modular; adding an agent must not require rewriting the client.
-- Never commit API keys, phone credentials, or other secrets.
-- Treat telephony as a separately configured integration; phone-number calling depends on a supported provider and regional availability.
+## خروجی‌های اصلی
+- اپ مدیر: کنترل تجمیعی ۹ شعبه، کارکنان، شیفت‌ها، فروش، حسابداری، صندوق، انبار، خرید، دستگاه‌ها، تعمیرات و گزارش‌ها.
+- اپ کارکنان: ثبت سفارش/خدمت، دریافت وجه، ثبت هزینه مجاز، شیفت، تحویل صندوق، مشاهده موجودی و اعلام خرابی.
+- Backend ابری و پایگاه داده مشترک با کنترل دسترسی بر اساس نقش و شعبه.
+- ایجنت فارسی برای پرسش از داده‌های واقعی و تحلیل عملکرد؛ عملیات مالی حساس با تأیید انسان.
 
-## Current status
-Planning baseline added. Implementation and build verification are still pending.
+## نقشه راه
+1. تکمیل نیازمندی‌ها و مدل داده واقعی کسب‌وکار.
+2. Backend امن، PostgreSQL، مهاجرت دیتابیس و احراز هویت.
+3. شعب، کارکنان، نقش‌ها و شیفت‌ها.
+4. خدمات، تعرفه‌ها، سفارش‌ها و پرداخت‌ها.
+5. صندوق، حسابداری و گزارش‌های مالی.
+6. موجودی، خرید، تأمین‌کنندگان و انتقال بین شعب.
+7. دستگاه‌ها، شمارنده، سرویس و تعمیرات.
+8. اپ مدیر و اپ کارکنان با تجربه‌های مجزا و کدبیس مشترک.
+9. ایجنت هوشمند متصل به گزارش‌ها و عملیات تأییدشده.
+10. تست در یک شعبه و سپس استقرار تدریجی در ۹ شعبه.
+
+## اصول معماری و امنیت
+- Android: Kotlin + Jetpack Compose.
+- Backend: FastAPI؛ پایگاه داده عملیاتی PostgreSQL و migration با Alembic.
+- API نسخه‌بندی‌شده و دسترسی مبتنی بر نقش و شعبه.
+- ثبت رویدادهای حساس و سوابق تغییرات؛ اسناد مالی حذف فیزیکی نمی‌شوند و اصلاح با سند اصلاحی انجام می‌شود.
+- عدم ذخیره اسناد قضایی مشتریان مگر با ضرورت و مجوز روشن.
+- هیچ رمز، کلید API، رمز کارت‌خوان یا اطلاعات محرمانه در Git ذخیره نمی‌شود.
+- ایجنت در شروع فقط تحلیل‌گر است؛ ثبت/اصلاح مالی و تغییر موجودی نیازمند تأیید کاربر مجاز است.
+- گزارش مالیاتی/صورتحساب رسمی پس از بررسی مقررات و تأیید حسابدار پیکربندی می‌شود.
+
+## وضعیت فعلی
+- زیرساخت اولیه Android و FastAPI و چت چندایجنتی در مخزن موجود است.
+- نسخه فعلی هنوز سامانه مدیریت شعب، حسابداری، انبار، کارکنان و دستگاه‌ها نیست.
+- تماس تلفنی ورودی یک قابلیت جداگانه و پس از تثبیت هسته مدیریت خواهد بود.
+- ساخت و انتشار APK باید با نتیجه واقعی GitHub Actions تأیید شود.
