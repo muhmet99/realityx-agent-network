@@ -160,7 +160,22 @@ private fun MahdyarApp(context: Context) {
                             }
                         })
                     MainTab.BRANCHES -> BranchesScreen(padding, branches)
-                    MainTab.OPERATIONS -> OperationsScreen(padding, apiUrl, token, branches) { }
+                    MainTab.OPERATIONS -> OperationsScreen(padding, apiUrl, token, branches) {
+                        scope.launch {
+                            try {
+                                val loaded = withContext(Dispatchers.IO) {
+                                    Pair(apiRequest(apiUrl, "/v1/branches", accessToken = token),
+                                         apiRequest(apiUrl, "/v1/dashboard", accessToken = token))
+                                }
+                                val array = loaded.first.optJSONArray("branches")
+                                if (array != null) branches = (0 until array.length()).map { index ->
+                                    val item = array.getJSONObject(index)
+                                    BranchUi(item.getInt("id"), item.getString("name"), "دریافت‌شده از سرور")
+                                }
+                                dashboardData = loaded.second
+                            } catch (_: Exception) { serverStatus = "به‌روزرسانی اطلاعات ناموفق بود" }
+                        }
+                    }
                     MainTab.REPORTS -> ReportsScreen(padding)
                     MainTab.ACCOUNT -> AccountScreen(padding, serverStatus, apiUrl) {
                         scope.launch {
