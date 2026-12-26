@@ -175,7 +175,7 @@ private fun MahdyarApp(context: Context) {
                             try {
                                 val loaded = withContext(Dispatchers.IO) {
                                     Pair(apiRequest(apiUrl, "/v1/branches", accessToken = token),
-                                         apiRequest(apiUrl, "/v1/dashboard", accessToken = token))
+                                         if (signedInUser.optString("role") in setOf("owner", "branch_manager", "accountant")) apiRequest(apiUrl, "/v1/dashboard", accessToken = token) else JSONObject())
                                 }
                                 val array = loaded.first.optJSONArray("branches")
                                 if (array != null) branches = (0 until array.length()).map { index ->
@@ -253,7 +253,7 @@ private fun MahdyarApp(context: Context) {
                                     } else {
                                         val loaded = withContext(Dispatchers.IO) {
                                             val branchResponse = apiRequest(apiUrl, "/v1/branches", accessToken = token)
-                                            val dashboardResponse = apiRequest(apiUrl, "/v1/dashboard", accessToken = token)
+                                            val dashboardResponse = if (signedInUser.optString("role") in setOf("owner", "branch_manager", "accountant")) apiRequest(apiUrl, "/v1/dashboard", accessToken = token) else JSONObject()
                                             Pair(branchResponse, dashboardResponse)
                                         }
                                         val branchArray = loaded.first.optJSONArray("branches")
