@@ -40,20 +40,29 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private fun requestJson(baseUrl: String, path: String, accessToken: String = ""): JSONObject {
+private fun apiRequest(baseUrl: String, path: String, method: String = "GET",
+    accessToken: String = "", body: JSONObject? = null): JSONObject {
     val connection = (URL(baseUrl.trimEnd('/') + path).openConnection() as HttpURLConnection).apply {
-        requestMethod = "GET"
+        requestMethod = method
         connectTimeout = 12_000
-        readTimeout = 15_000
+        readTimeout = 20_000
         setRequestProperty("Accept", "application/json")
         if (accessToken.isNotBlank()) setRequestProperty("Authorization", "Bearer $accessToken")
+        if (body != null) {
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        }
     }
     try {
+        if (body != null) connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
         val code = connection.responseCode
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
         val response = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-        if (code !in 200..299) throw IllegalStateException("خطای سرور ($code)")
-        return JSONObject(response)
+        if (code !in 200..299) {
+            val detail = try { JSONObject(response).optString("detail") } catch (_: Exception) { "" }
+            throw IllegalStateException(detail.ifBlank { "خطای سرور ($code)" })
+        }
+        return if (response.isBlank()) JSONObject() else JSONObject(response)
     } finally { connection.disconnect() }
 }
 
@@ -62,12 +71,21 @@ private fun requestJson(baseUrl: String, path: String, accessToken: String = "")
 private fun MahdyarApp(context: Context) {
     val prefs = remember { context.getSharedPreferences("mahdyar", Context.MODE_PRIVATE) }
     var apiUrl by remember { mutableStateOf(prefs.getString("api_url", "") ?: "") }
-    var token by remember { mutableStateOf(prefs.getString("api_token", "") ?: "") }
+    // Access tokens intentionally stay in memory only; the user signs in again after app restart.
+    var token by remember { mutableStateOf("") }
     var urlDraft by remember { mutableStateOf(apiUrl) }
-    var tokenDraft by remember { mutableStateOf(token) }
     var settingsOpen by remember { mutableStateOf(apiUrl.isBlank()) }
+    var loginOpen by remember { mutableStateOf(apiUrl.isNotBlank()) }
+    var usernameDraft by remember { mutableStateOf("") }
+    var passwordDraft by remember { mutableStateOf("") }
+    var changePasswordOpen by remember { mutableStateOf(false) }
+    var currentPasswordDraft by remember { mutableStateOf("") }
+    var newPasswordDraft by remember { mutableStateOf("") }
+    var loginBusy by remember { mutableStateOf(false) }
+    var loginError by remember { mutableStateOf("") }
+    var signedInUser by remember { mutableStateOf(JSONObject()) }
     var selectedTab by remember { mutableStateOf(MainTab.HOME) }
-    var serverStatus by remember { mutableStateOf(if (apiUrl.isBlank()) "سرور هنوز تنظیم نشده" else "برای بررسی اتصال لمس کنید") }
+    var serverStatus by remember { mutableStateOf(if (apiUrl.isBlank()) "سرور هنوز تنظیم نشده" else "برای ورود آماده است") }
     var checking by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val branches = remember { (1..9).map { BranchUi(it, "شعبه $it", "صندوق و گزارش مستقل") } }
@@ -97,7 +115,7 @@ private fun MahdyarApp(context: Context) {
                                     color = if (serverStatus.contains("برقرار")) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary)
                             }
                             Spacer(Modifier.width(6.dp))
-                            TextButton(onClick = { urlDraft = apiUrl; tokenDraft = token; settingsOpen = true }) {
+                            TextButton(onClick = { urlDraft = apiUrl; settingsOpen = true }) {
                                 Text("⚙ تنظیمات", color = MaterialTheme.colorScheme.primary)
                             }
                         },
@@ -133,7 +151,7 @@ private fun MahdyarApp(context: Context) {
                                 checking = true
                                 scope.launch {
                                     serverStatus = try {
-                                        withContext(Dispatchers.IO) { requestJson(apiUrl, "/health", token) }
+                                        withContext(Dispatchers.IO) { apiRequest(apiUrl, "/health") }
                                         "اتصال به سرور برقرار است"
                                     } catch (e: Exception) { "اتصال ناموفق؛ تنظیمات سرور را بررسی کنید" }
                                     checking = false
@@ -151,26 +169,100 @@ private fun MahdyarApp(context: Context) {
             if (settingsOpen) {
                 AlertDialog(
                     onDismissRequest = { settingsOpen = false },
-                    title = { Text("اتصال امن به سرور") },
+                    title = { Text("تنظیم آدرس سرور") },
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("آدرس HTTPS سرور مهدیار را وارد کنید. اطلاعات اتصال فقط روی همین دستگاه ذخیره می‌شود.")
-                            OutlinedTextField(urlDraft, { urlDraft = it }, label = { Text("آدرس سرور") }, singleLine = true)
-                            OutlinedTextField(tokenDraft, { tokenDraft = it }, label = { Text("توکن دسترسی") }, singleLine = true)
+                            Text("فقط آدرس HTTPS سرور رسمی مهدیار را وارد کنید. توکن ورود دیگر دستی وارد یا ذخیره نمی‌شود.")
+                            OutlinedTextField(urlDraft, { urlDraft = it }, label = { Text("آدرس سرور HTTPS") }, singleLine = true)
                         }
                     },
                     confirmButton = {
                         TextButton(onClick = {
                             val normalized = urlDraft.trim().trimEnd('/')
                             if (normalized.startsWith("https://")) {
-                                apiUrl = normalized; token = tokenDraft.trim()
-                                prefs.edit().putString("api_url", apiUrl).putString("api_token", token).apply()
+                                apiUrl = normalized
+                                prefs.edit().putString("api_url", apiUrl).apply()
                                 settingsOpen = false
-                                serverStatus = "آدرس ذخیره شد؛ اتصال را بررسی کنید"
+                                loginOpen = true
+                                serverStatus = "آدرس ذخیره شد؛ وارد حساب خود شوید"
                             } else serverStatus = "آدرس باید با https:// شروع شود"
                         }) { Text("ذخیره") }
                     },
                     dismissButton = { TextButton(onClick = { settingsOpen = false }) { Text("انصراف") } }
+                )
+            }
+            if (loginOpen && apiUrl.isNotBlank() && !changePasswordOpen) {
+                AlertDialog(
+                    onDismissRequest = { },
+                    title = { Text("ورود به مهدیار") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("با حساب اختصاصی که مالک سامانه برای شما ساخته وارد شوید.")
+                            OutlinedTextField(usernameDraft, { usernameDraft = it }, label = { Text("نام کاربری") }, singleLine = true)
+                            OutlinedTextField(passwordDraft, { passwordDraft = it }, label = { Text("رمز عبور") },
+                                singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                            if (loginError.isNotBlank()) Text(loginError, color = MaterialTheme.colorScheme.error)
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(enabled = !loginBusy && usernameDraft.isNotBlank() && passwordDraft.isNotBlank(), onClick = {
+                            loginBusy = true; loginError = ""
+                            scope.launch {
+                                try {
+                                    val result = withContext(Dispatchers.IO) {
+                                        apiRequest(apiUrl, "/v1/auth/login", "POST", body = JSONObject()
+                                            .put("username", usernameDraft.trim()).put("password", passwordDraft))
+                                    }
+                                    token = result.getString("access_token")
+                                    signedInUser = result.optJSONObject("user") ?: JSONObject()
+                                    loginOpen = false
+                                    serverStatus = "ورود موفق؛ اتصال برقرار است"
+                                    if (result.optBoolean("must_change_password")) changePasswordOpen = true
+                                    passwordDraft = ""
+                                } catch (e: Exception) {
+                                    loginError = e.message ?: "ورود ناموفق بود"
+                                } finally { loginBusy = false }
+                            }
+                        }) { Text(if (loginBusy) "در حال ورود…" else "ورود") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { urlDraft = apiUrl; settingsOpen = true }) { Text("تنظیم سرور") }
+                    }
+                )
+            }
+            if (changePasswordOpen) {
+                AlertDialog(
+                    onDismissRequest = { },
+                    title = { Text("تغییر رمز اولیه") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("برای امنیت حساب، رمز موقت را با رمزی حداقل ۱۲ کاراکتری جایگزین کنید.")
+                            OutlinedTextField(currentPasswordDraft, { currentPasswordDraft = it },
+                                label = { Text("رمز فعلی") }, singleLine = true,
+                                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                            OutlinedTextField(newPasswordDraft, { newPasswordDraft = it },
+                                label = { Text("رمز جدید (حداقل ۱۲ کاراکتر)") }, singleLine = true,
+                                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                            if (loginError.isNotBlank()) Text(loginError, color = MaterialTheme.colorScheme.error)
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(enabled = !loginBusy && currentPasswordDraft.isNotBlank() && newPasswordDraft.length >= 12, onClick = {
+                            loginBusy = true; loginError = ""
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        apiRequest(apiUrl, "/v1/auth/change-password", "POST", token,
+                                            JSONObject().put("current_password", currentPasswordDraft).put("new_password", newPasswordDraft))
+                                    }
+                                    token = ""; signedInUser = JSONObject(); changePasswordOpen = false
+                                    loginOpen = true; currentPasswordDraft = ""; newPasswordDraft = ""
+                                    loginError = "رمز تغییر کرد؛ لطفاً دوباره وارد شوید."
+                                } catch (e: Exception) { loginError = e.message ?: "تغییر رمز انجام نشد" }
+                                finally { loginBusy = false }
+                            }
+                        }) { Text(if (loginBusy) "در حال ثبت…" else "ثبت رمز جدید") }
+                    }
                 )
             }
         }
@@ -334,19 +426,19 @@ private fun ReportsScreen(padding: PaddingValues) {
 }
 
 @Composable
-private fun AccountScreen(padding: PaddingValues, status: String, apiUrl: String, onSettings: () -> Unit) {
+private fun AccountScreen(padding: PaddingValues, status: String, apiUrl: String, onLogout: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(padding).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        ScreenHeading("حساب و تنظیمات", "مدیریت اتصال و ابزارهای سامانه")
+        ScreenHeading("حساب و تنظیمات", "مدیریت حساب اختصاصی و اتصال")
         Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("وضعیت اتصال", fontWeight = FontWeight.Bold)
                 Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(if (apiUrl.isBlank()) "آدرس سرور ثبت نشده" else apiUrl, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Button(onClick = onSettings, modifier = Modifier.fillMaxWidth()) { Text("تنظیم اتصال سرور") }
+                Button(onClick = onLogout, modifier = Modifier.fillMaxWidth()) { Text("خروج امن از حساب") }
             }
         }
-        Text("نسخه اولیه رابط مدیریتی؛ قابلیت‌های عملیاتی پس از تکمیل APIها فعال می‌شوند.",
+        Text("توکن ورود فقط تا پایان اجرای برنامه در حافظه نگهداری می‌شود و در حافظه دائمی گوشی ذخیره نمی‌شود.",
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     }
 }
