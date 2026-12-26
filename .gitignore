@@ -6,6 +6,11 @@ local.properties
 build/
 **/build/
 .env
+.env.termux
 .venv/
+.venv-termux/
 __pycache__/
 *.pyc
+*.db
+*.db-shm
+*.db-wal
