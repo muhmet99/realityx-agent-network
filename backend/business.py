@@ -291,6 +291,27 @@ def list_inventory(branch_id: int = Query(ge=1, le=9),
     ]}
 
 
+@router.get("/inventory/movements")
+def inventory_movements(branch_id: int = Query(ge=1, le=9),
+                        limit: int = Query(default=50, ge=1, le=200),
+                        user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_branch(user, branch_id, db)
+    rows = db.execute(
+        select(InventoryMovement, InventoryItem.name)
+        .join(InventoryItem, InventoryItem.id == InventoryMovement.item_id)
+        .where(InventoryMovement.branch_id == branch_id)
+        .order_by(InventoryMovement.created_at.desc(), InventoryMovement.id.desc())
+        .limit(limit)
+    ).all()
+    return {"branch_id": branch_id, "movements": [
+        {"id": movement.id, "item_id": movement.item_id, "item_name": item_name,
+         "movement_type": movement.movement_type, "quantity": movement.quantity,
+         "description": movement.description, "created_by": movement.created_by,
+         "created_at": movement.created_at.isoformat()}
+        for movement, item_name in rows
+    ]}
+
+
 @router.post("/inventory/adjustments", status_code=201)
 def adjust_inventory(data: InventoryAdjustmentInput,
                      user: User = Depends(current_user), db: Session = Depends(get_db)):
@@ -299,7 +320,7 @@ def adjust_inventory(data: InventoryAdjustmentInput,
         raise HTTPException(status_code=403, detail="مدیریت موجودی برای نقش شما مجاز نیست.")
     name = data.item_name.strip()
     item = db.scalar(select(InventoryItem).where(
-        InventoryItem.branch_id == data.branch_id, InventoryItem.name == name))
+        InventoryItem.branch_id == data.branch_id, InventoryItem.name == name).with_for_update())
     if item is None:
         if data.movement_type == "out":
             raise HTTPException(status_code=409, detail="کالای موردنظر در انبار این شعبه موجود نیست.")
