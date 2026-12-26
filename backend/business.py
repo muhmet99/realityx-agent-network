@@ -180,6 +180,8 @@ def create_cash_movement(data: CashMovementInput, user: User = Depends(current_u
 @router.get("/dashboard")
 def dashboard(branch_id: int | None = Query(default=None, ge=1, le=9),
               user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if user.role not in {"owner", "branch_manager", "accountant"}:
+        raise HTTPException(status_code=403, detail="گزارش مالی داشبورد برای نقش شما مجاز نیست.")
     allowed = permitted_branch_ids(user)
     if branch_id is not None:
         require_branch(user, branch_id, db)
@@ -231,6 +233,8 @@ def profit_loss_report(
     db: Session = Depends(get_db),
 ):
     """Accrual-style operational summary based on recorded sales and expenses."""
+    if user.role not in {"owner", "branch_manager", "accountant"}:
+        raise HTTPException(status_code=403, detail="مشاهده گزارش مالی برای نقش شما مجاز نیست.")
     if end_date < start_date:
         raise HTTPException(status_code=400, detail="تاریخ پایان نباید قبل از تاریخ شروع باشد.")
     if (end_date - start_date).days > 366:
@@ -296,6 +300,8 @@ def inventory_movements(branch_id: int = Query(ge=1, le=9),
                         limit: int = Query(default=50, ge=1, le=200),
                         user: User = Depends(current_user), db: Session = Depends(get_db)):
     require_branch(user, branch_id, db)
+    if user.role not in {"owner", "branch_manager", "warehouse"}:
+        raise HTTPException(status_code=403, detail="مشاهده تاریخچه انبار برای نقش شما مجاز نیست.")
     rows = db.execute(
         select(InventoryMovement, InventoryItem.name)
         .join(InventoryItem, InventoryItem.id == InventoryMovement.item_id)
@@ -348,6 +354,8 @@ def adjust_inventory(data: InventoryAdjustmentInput,
 def list_transactions(branch_id: int = Query(ge=1, le=9), limit: int = Query(default=30, ge=1, le=100),
                       user: User = Depends(current_user), db: Session = Depends(get_db)):
     require_branch(user, branch_id, db)
+    if user.role not in {"owner", "branch_manager", "accountant"}:
+        raise HTTPException(status_code=403, detail="مشاهده تراکنش‌های شعبه برای نقش شما مجاز نیست.")
     sales = db.scalars(select(Sale).where(Sale.branch_id == branch_id).order_by(Sale.created_at.desc()).limit(limit)).all()
     expenses = db.scalars(select(Expense).where(Expense.branch_id == branch_id).order_by(Expense.created_at.desc()).limit(limit)).all()
     movements = db.scalars(select(CashMovement).where(CashMovement.branch_id == branch_id).order_by(CashMovement.created_at.desc()).limit(limit)).all()
