@@ -170,7 +170,7 @@ private fun MahdyarApp(context: Context) {
                             }
                         })
                     MainTab.BRANCHES -> BranchesScreen(padding, branches)
-                    MainTab.OPERATIONS -> OperationsScreen(padding, apiUrl, token, branches) {
+                    MainTab.OPERATIONS -> OperationsScreen(padding, apiUrl, token, branches, signedInUser.optString("role")) {
                         scope.launch {
                             try {
                                 val loaded = withContext(Dispatchers.IO) {
@@ -446,6 +446,7 @@ private fun OperationsScreen(
     apiUrl: String,
     token: String,
     branches: List<BranchUi>,
+    role: String,
     onRefresh: () -> Unit
 ) {
     var branchId by remember { mutableStateOf(branches.firstOrNull()?.number?.toString() ?: "1") }
@@ -506,22 +507,24 @@ private fun OperationsScreen(
                 Button(enabled = !busy, onClick = {
                     submit("/v1/sales", JSONObject().put("payment_method", paymentMethod).put("description", description.trim()))
                 }, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "در حال ثبت…" else "ثبت فروش") }
-                Divider()
-                Text("ثبت هزینه", fontWeight = FontWeight.Bold)
-                OutlinedTextField(category, { category = it }, modifier = Modifier.fillMaxWidth(), label = { Text("دسته هزینه") }, singleLine = true)
-                Button(enabled = !busy, onClick = {
-                    submit("/v1/expenses", JSONObject().put("payment_method", paymentMethod)
-                        .put("category", category.trim()).put("description", description.trim()))
-                }, modifier = Modifier.fillMaxWidth()) { Text("ثبت هزینه") }
-                Divider()
-                Text("گردش صندوق", fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(enabled = !busy, onClick = {
-                        submit("/v1/cash-movements", JSONObject().put("movement_type", "deposit").put("description", description.trim()))
-                    }, modifier = Modifier.weight(1f)) { Text("واریز") }
-                    OutlinedButton(enabled = !busy, onClick = {
-                        submit("/v1/cash-movements", JSONObject().put("movement_type", "withdrawal").put("description", description.trim()))
-                    }, modifier = Modifier.weight(1f)) { Text("برداشت") }
+                if (role != "staff") {
+                    Divider()
+                    Text("ثبت هزینه", fontWeight = FontWeight.Bold)
+                    OutlinedTextField(category, { category = it }, modifier = Modifier.fillMaxWidth(), label = { Text("دسته هزینه") }, singleLine = true)
+                    Button(enabled = !busy, onClick = {
+                        submit("/v1/expenses", JSONObject().put("payment_method", paymentMethod)
+                            .put("category", category.trim()).put("description", description.trim()))
+                    }, modifier = Modifier.fillMaxWidth()) { Text("ثبت هزینه") }
+                    Divider()
+                    Text("گردش صندوق", fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(enabled = !busy, onClick = {
+                            submit("/v1/cash-movements", JSONObject().put("movement_type", "deposit").put("description", description.trim()))
+                        }, modifier = Modifier.weight(1f)) { Text("واریز") }
+                        OutlinedButton(enabled = !busy, onClick = {
+                            submit("/v1/cash-movements", JSONObject().put("movement_type", "withdrawal").put("description", description.trim()))
+                        }, modifier = Modifier.weight(1f)) { Text("برداشت") }
+                    }
                 }
                 if (resultMessage.isNotBlank()) Text(resultMessage, color = if (resultMessage.contains("موفقیت")) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error)
             }
