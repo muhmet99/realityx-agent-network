@@ -1001,7 +1001,7 @@ private fun CommunicationsScreen(
             Card {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("شماره تماس مرکزی مدیریت", fontWeight = FontWeight.Bold)
-                    OutlinedTextField(managerPhone, { managerPhone = it }, label = { Text("شماره تماس با پیش‌شماره کشور") },
+                    OutlinedTextField(managerPhone, { managerPhone = it.normalizedDigits() }, label = { Text("شماره تماس با پیش‌شماره کشور") },
                         modifier = Modifier.fillMaxWidth(), singleLine = true)
                     OutlinedButton(enabled = !busy && managerPhone.any { it.isDigit() }, onClick = {
                         scope.launch {
@@ -1009,7 +1009,7 @@ private fun CommunicationsScreen(
                             try {
                                 withContext(Dispatchers.IO) {
                                     apiRequest(apiUrl, "/v1/manager-contact", "PUT", token,
-                                        JSONObject().put("phone_number", managerPhone.filter { it.isDigit() || it == '+' }))
+                                        JSONObject().put("phone_number", managerPhone.normalizedDigits().filter { it.isDigit() || it == '+' }))
                                 }
                                 phonePrefs.edit().putString("manager_phone", managerPhone).apply()
                                 status = "شماره تماس مرکزی برای همه کارکنان ذخیره شد."
@@ -1111,7 +1111,7 @@ private fun CommunicationsScreen(
                     }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     Button(enabled = managerPhone.any { it.isDigit() }, onClick = {
                         try {
-                            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${managerPhone.trim()}")))
+                            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${managerPhone.normalizedDigits().trim()}")))
                         } catch (_: Exception) { status = "امکان بازکردن شماره‌گیر وجود ندارد." }
                     }, modifier = Modifier.fillMaxWidth()) { Text("☎ تماس با مدیریت") }
                     Text("شماره تماس روی همین گوشی ذخیره می‌شود؛ تماس با تأیید خود شما در شماره‌گیر انجام می‌شود.",
