@@ -62,6 +62,8 @@ jobs:
           rm -f ci-test.db
           pytest -q test_communications.py
           rm -f ci-test.db
+          pytest -q test_voice_gateway.py
+          rm -f ci-test.db
           pytest -q test_attendance.py
           rm -f ci-test.db
           pytest -q test_extended_workflows.py
