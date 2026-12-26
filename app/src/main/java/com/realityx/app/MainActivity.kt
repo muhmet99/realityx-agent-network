@@ -794,6 +794,14 @@ private fun CommunicationsScreen(
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val isOwner = role == "owner"
+    val announcementTargets = announcementBranch.normalizedDigits()
+        .split(Regex("[,،\\s]+"))
+        .filter { it.isNotBlank() }
+        .mapNotNull { it.toIntOrNull() }
+    val validAnnouncementTargets = announcementTargets.isNotEmpty() &&
+        announcementTargets.distinct().size == announcementTargets.size &&
+        (if (announcementTargets.contains(0)) announcementTargets == listOf(0)
+         else announcementTargets.all { it in 1..9 })
 
     fun refresh() {
         scope.launch {
@@ -864,18 +872,29 @@ private fun CommunicationsScreen(
                     Text("صدور ابلاغیه", fontWeight = FontWeight.Bold)
                     OutlinedTextField(announcementTitle, { announcementTitle = it }, label = { Text("عنوان ابلاغیه") }, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(announcementBody, { announcementBody = it }, label = { Text("متن ابلاغیه") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
-                    OutlinedTextField(announcementBranch, { announcementBranch = it.normalizedDigits() }, label = { Text("شماره شعبه؛ صفر = همه ۹ شعبه") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(
+                        announcementBranch,
+                        { announcementBranch = it.normalizedDigits() },
+                        label = { Text("شعب هدف؛ صفر = همه، یا چند شماره مثل ۱،۳،۵") },
+                        supportingText = { Text("برای ارسال به چند شعبه، شماره‌ها را با ویرگول جدا کنید.") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     Button(enabled = !busy && announcementTitle.length >= 2 && announcementBody.length >= 2 &&
-                        ((announcementBranch.toIntOrNull() ?: -1) in 0..9), onClick = {
+                        validAnnouncementTargets, onClick = {
                         scope.launch {
                             busy = true
                             try {
                                 withContext(Dispatchers.IO) {
-                                    apiRequest(apiUrl, "/v1/announcements", "POST", token,
-                                        JSONObject().put("title", announcementTitle).put("body", announcementBody)
-                                            .put("branch_id", announcementBranch.toInt().let { if (it == 0) JSONObject.NULL else it }))
+                                    announcementTargets.forEach { target ->
+                                        apiRequest(apiUrl, "/v1/announcements", "POST", token,
+                                            JSONObject().put("title", announcementTitle).put("body", announcementBody)
+                                                .put("branch_id", if (target == 0) JSONObject.NULL else target))
+                                    }
                                 }
-                                announcementTitle = ""; announcementBody = ""; status = "ابلاغیه ثبت شد"; refresh()
+                                announcementTitle = ""; announcementBody = ""
+                                status = if (announcementTargets == listOf(0)) "ابلاغیه برای همه ۹ شعبه ثبت شد"
+                                    else "ابلاغیه برای " + announcementTargets.size + " شعبه ثبت شد"
+                                refresh()
                             } catch (e: Exception) { status = e.message ?: "ثبت ابلاغیه ناموفق بود" }
                             finally { busy = false }
                         }
