@@ -71,6 +71,11 @@ class AnnouncementInput(BaseModel):
     title: str = Field(min_length=2, max_length=180)
     body: str = Field(min_length=2, max_length=10000)
 
+class BulkAnnouncementInput(BaseModel):
+    branch_ids: list[int] = Field(min_length=1, max_length=9)
+    title: str = Field(min_length=2, max_length=180)
+    body: str = Field(min_length=2, max_length=10000)
+
 
 @router.post("/internal/messages", status_code=201)
 def send_message(data: MessageInput, user: User = Depends(current_user), db: Session = Depends(get_db)):
@@ -162,6 +167,34 @@ def create_announcement(data: AnnouncementInput,
     db.commit()
     db.refresh(row)
     return {"id": row.id, "branch_id": row.branch_id, "created_at": row.created_at.isoformat()}
+
+
+@router.post("/announcements/bulk", status_code=201)
+def create_bulk_announcement(data: BulkAnnouncementInput,
+                             user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if user.role != "owner":
+        raise HTTPException(status_code=403, detail="صدور ابلاغیه فقط برای مالک مجاز است.")
+    branch_ids = data.branch_ids
+    if len(set(branch_ids)) != len(branch_ids) or any(branch_id < 1 or branch_id > 9 for branch_id in branch_ids):
+        raise HTTPException(status_code=422, detail="فهرست شعب باید شامل شماره‌های یکتا از ۱ تا ۹ باشد.")
+    branches = db.scalars(select(__import__("auth").Branch).where(
+        __import__("auth").Branch.id.in_(branch_ids))).all()
+    if {branch.id for branch in branches} != set(branch_ids):
+        raise HTTPException(status_code=422, detail="یکی از شعب انتخاب‌شده وجود ندارد.")
+    rows = [
+        Announcement(created_by=user.id, branch_id=branch_id,
+                     title=data.title.strip(), body=data.body.strip())
+        for branch_id in branch_ids
+    ]
+    try:
+        db.add_all(rows)
+        db.flush()
+        created = [{"id": row.id, "branch_id": row.branch_id} for row in rows]
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return {"created_count": len(created), "announcements": created}
 
 
 @router.get("/announcements")
