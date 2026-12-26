@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, select, func, text
 from sqlalchemy.orm import Mapped, Session, mapped_column
+from sqlalchemy.exc import IntegrityError
 
 from auth import Base, User, current_user, get_db
 from business import Branch, Sale, Expense, CashMovement, require_branch
@@ -70,7 +71,11 @@ def open_cash_session(data: OpenSessionInput, user: User = Depends(current_user)
     row = CashSession(branch_id=data.branch_id, opened_by=user.id,
                       opening_balance_toman=data.opening_balance_toman)
     db.add(row)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="برای این شعبه صندوق باز وجود دارد.")
     db.refresh(row)
     return {"id": row.id, "branch_id": row.branch_id, "status": row.status,
             "opening_balance_toman": row.opening_balance_toman,
