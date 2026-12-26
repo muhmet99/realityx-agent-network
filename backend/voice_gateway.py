@@ -26,6 +26,7 @@ from auth import Base, SessionLocal
 
 router = APIRouter(tags=["owner voice"])
 logger = logging.getLogger(__name__)
+_sideband_tasks: set[asyncio.Task] = set()
 
 
 class VoiceCallAudit(Base):
@@ -205,5 +206,7 @@ async def incoming_owner_voice_call(request: Request):
                 db.commit()
         # Attach immediately so server-side controls can observe the call.
         # No private business tools are exposed until PIN authorization exists.
-        asyncio.create_task(_monitor_live_session(session_id, event_id, api_key))
+        task = asyncio.create_task(_monitor_live_session(session_id, event_id, api_key))
+        _sideband_tasks.add(task)
+        task.add_done_callback(_sideband_tasks.discard)
     return {"status": "accepted"}
