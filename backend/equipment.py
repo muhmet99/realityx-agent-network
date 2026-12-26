@@ -58,7 +58,7 @@ class RepairUpdate(BaseModel):
 
 def equipment_access(user: User, branch_id: int, db: Session):
     require_branch(user, branch_id, db)
-    if user.role not in {"owner", "branch_manager", "technician"}:
+    if user.role not in {"owner", "branch_manager", "accountant", "technician"}:
         raise HTTPException(status_code=403, detail="دسترسی به تجهیزات برای نقش شما مجاز نیست.")
 
 
@@ -130,7 +130,10 @@ def update_repair(repair_id: int, data: RepairUpdate,
     if row.status in {"completed", "cancelled"}:
         raise HTTPException(status_code=409, detail="درخواست نهایی‌شده قابل ویرایش نیست.")
     row.status = data.status
-    row.cost_toman = data.cost_toman
+    # Technicians may update repair progress and notes, but cannot alter the
+    # financial cost. Only owner, branch manager, and accountant can set it.
+    if user.role in {"owner", "branch_manager", "accountant"}:
+        row.cost_toman = data.cost_toman
     row.technician_notes = data.technician_notes.strip()
     if data.status == "completed":
         row.completed_at = datetime.now(timezone.utc)
