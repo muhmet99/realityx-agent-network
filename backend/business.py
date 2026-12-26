@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -84,8 +85,10 @@ def require_branch(user: User, branch_id: int, db: Session) -> Branch:
 
 
 def _today_start() -> datetime:
-    now = datetime.now(timezone.utc)
-    return now.replace(hour=0, minute=0, second=0, microsecond=0)
+    # Business-day boundaries follow Tehran local time, stored/queried in UTC.
+    tehran_now = datetime.now(ZoneInfo("Asia/Tehran"))
+    local_start = tehran_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    return local_start.astimezone(timezone.utc)
 
 
 @router.get("/branches")
