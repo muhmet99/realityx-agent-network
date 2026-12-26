@@ -101,6 +101,18 @@ private fun apiRequest(baseUrl: String, path: String, method: String = "GET",
 
 
 
+private fun isAllowedApiUrl(value: String): Boolean {
+    return try {
+        val uri = Uri.parse(value)
+        when (uri.scheme?.lowercase()) {
+            "https" -> !uri.host.isNullOrBlank()
+            "http" -> uri.host in setOf("127.0.0.1", "localhost") &&
+                (uri.port == -1 || uri.port in 1..65535)
+            else -> false
+        }
+    } catch (_: Exception) { false }
+}
+
 private object SecureTokenStore {
     private const val KEY_ALIAS = "mahdyar_access_token_v1"
     private const val PREFS = "mahdyar_secure"
@@ -189,7 +201,7 @@ private fun VoiceAssistantScreen(
     var selectedAgentId by remember { mutableStateOf("general") }
     var agentMenuExpanded by remember { mutableStateOf(false) }
     LaunchedEffect(apiUrl, token) {
-        if (apiUrl.startsWith("https://") && token.isNotBlank()) {
+        if (isAllowedApiUrl(apiUrl) && token.isNotBlank()) {
             try {
                 val response = withContext(Dispatchers.IO) {
                     apiRequest(apiUrl, "/v1/agents", accessToken = token)
@@ -575,14 +587,14 @@ private fun MahdyarApp(context: Context) {
                     title = { Text("تنظیم آدرس سرور") },
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("فقط آدرس HTTPS سرور رسمی مهدیار را وارد کنید. توکن ورود دیگر دستی وارد یا ذخیره نمی‌شود.")
-                            OutlinedTextField(urlDraft, { urlDraft = it }, label = { Text("آدرس سرور HTTPS") }, singleLine = true)
+                            Text("برای اجرای محلی: http://127.0.0.1:8000 و برای سرور اینترنتی: آدرس HTTPS. HTTP فقط برای localhost مجاز است.")
+                            OutlinedTextField(urlDraft, { urlDraft = it }, label = { Text("آدرس سرور (HTTPS یا localhost)") }, singleLine = true)
                         }
                     },
                     confirmButton = {
                         TextButton(onClick = {
                             val normalized = urlDraft.trim().trimEnd('/')
-                            if (normalized.startsWith("https://")) {
+                            if (isAllowedApiUrl(normalized)) {
                                 if (normalized != apiUrl) {
                                     SecureTokenStore.clear(context)
                                     token = ""; signedInUser = JSONObject()
@@ -592,7 +604,7 @@ private fun MahdyarApp(context: Context) {
                                 settingsOpen = false
                                 loginOpen = true
                                 serverStatus = "آدرس ذخیره شد؛ وارد حساب خود شوید"
-                            } else serverStatus = "آدرس باید با https:// شروع شود"
+                            } else serverStatus = "HTTPS معتبر یا http://127.0.0.1 مجاز است"
                         }) { Text("ذخیره") }
                     },
                     dismissButton = { TextButton(onClick = { settingsOpen = false }) { Text("انصراف") } }
