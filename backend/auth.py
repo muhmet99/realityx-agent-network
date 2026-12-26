@@ -55,6 +55,14 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     branches: Mapped[list[Branch]] = relationship(secondary=user_branches, back_populates="users")
 
+class AuthSession(Base):
+    __tablename__ = "auth_sessions"
+    jti: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
 class AuditEvent(Base):
     __tablename__ = "audit_events"
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
@@ -76,12 +84,16 @@ def hash_password(password: str) -> str:
 def verify_password(password: str, password_hash: str) -> bool:
     return pwd_context.verify(password, password_hash)
 
-def create_access_token(user: User) -> str:
+def create_access_token(user: User, db: Session) -> str:
     now = datetime.now(timezone.utc)
+    expires_at = now + timedelta(minutes=ACCESS_TOKEN_MINUTES)
+    jti = str(uuid.uuid4())
+    db.add(AuthSession(jti=jti, user_id=user.id, expires_at=expires_at))
+    db.flush()
     payload = {
         "sub": user.id, "role": user.role,
-        "iat": now, "exp": now + timedelta(minutes=ACCESS_TOKEN_MINUTES),
-        "jti": str(uuid.uuid4()),
+        "iat": now, "exp": expires_at,
+        "jti": jti,
     }
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
@@ -101,6 +113,16 @@ def current_user(
     user = db.get(User, user_id) if user_id else None
     if not user or not user.is_active:
         raise HTTPException(status_code=401, detail="حساب فعال نیست.")
+    session_id = payload.get("jti")
+    session = db.get(AuthSession, session_id) if session_id else None
+    now = datetime.now(timezone.utc)
+    if not session or session.user_id != user.id or session.revoked_at is not None:
+        raise HTTPException(status_code=401, detail="این نشست لغو شده است؛ دوباره وارد شوید.")
+    expires_at = session.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at <= now:
+        raise HTTPException(status_code=401, detail="نشست منقضی شده است؛ دوباره وارد شوید.")
     # A first-login account may access only /me and change-password until its
     # temporary password has been replaced. Enforce this in the API, not UI.
     if user.must_change_password and request.url.path not in {
@@ -143,7 +165,7 @@ def login(data: LoginInput, db: Session = Depends(get_db)):
     db.add(AuditEvent(actor_user_id=user.id, action="login_success"))
     db.commit()
     return {
-        "access_token": create_access_token(user), "token_type": "bearer",
+        "access_token": create_access_token(user, db), "token_type": "bearer",
         "expires_in": ACCESS_TOKEN_MINUTES * 60,
         "must_change_password": user.must_change_password,
         "user": {"id": user.id, "username": user.username, "role": user.role,
@@ -162,6 +184,9 @@ def change_password(data: ChangePasswordInput, user: User = Depends(current_user
         raise HTTPException(status_code=400, detail="رمز فعلی صحیح نیست.")
     user.password_hash = hash_password(data.new_password)
     user.must_change_password = False
+    db.query(AuthSession).filter(AuthSession.user_id == user.id, AuthSession.revoked_at.is_(None)).update(
+        {AuthSession.revoked_at: datetime.now(timezone.utc)}, synchronize_session=False
+    )
     db.add(AuditEvent(actor_user_id=user.id, action="password_changed"))
     db.commit()
     return {"status": "ok", "message": "رمز عبور تغییر کرد. برای ادامه دوباره وارد شوید."}
@@ -190,8 +215,83 @@ def deactivate_user(user_id: str, owner: User = Depends(require_owner), db: Sess
     if user.role == "owner":
         raise HTTPException(status_code=400, detail="غیرفعال‌سازی حساب مالک از این مسیر مجاز نیست.")
     user.is_active = False
+    db.query(AuthSession).filter(AuthSession.user_id == user.id, AuthSession.revoked_at.is_(None)).update(
+        {AuthSession.revoked_at: datetime.now(timezone.utc)}, synchronize_session=False
+    )
     db.add(AuditEvent(actor_user_id=owner.id, action="user_deactivated", target_user_id=user.id))
     db.commit()
+    return {"status": "ok"}
+
+class UserUpdateInput(BaseModel):
+    role: str | None = Field(default=None, pattern=r"^(branch_manager|accountant|warehouse|staff|technician)$")
+    branch_ids: list[int] | None = Field(default=None, max_length=9)
+    is_active: bool | None = None
+
+class ResetPasswordInput(BaseModel):
+    new_password: str = Field(min_length=12, max_length=256)
+
+@router.get("/users")
+def list_users(owner: User = Depends(require_owner), db: Session = Depends(get_db)):
+    users = db.scalars(select(User).order_by(User.created_at.desc())).all()
+    return {"users": [
+        {"id": u.id, "username": u.username, "role": u.role,
+         "is_active": u.is_active, "must_change_password": u.must_change_password,
+         "branch_ids": [b.id for b in u.branches],
+         "created_at": u.created_at.isoformat() if u.created_at else None}
+        for u in users
+    ]}
+
+@router.patch("/users/{user_id}")
+def update_user(user_id: str, data: UserUpdateInput, owner: User = Depends(require_owner),
+                db: Session = Depends(get_db)):
+    user = db.get(User, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="حساب پیدا نشد.")
+    if user.role == "owner":
+        raise HTTPException(status_code=400, detail="تغییر حساب مالک از این مسیر مجاز نیست.")
+    changes = data.model_dump(exclude_unset=True)
+    if "branch_ids" in changes:
+        ids = changes.pop("branch_ids")
+        branches = list(db.scalars(select(Branch).where(Branch.id.in_(ids))).all()) if ids else []
+        if len(branches) != len(set(ids)):
+            raise HTTPException(status_code=400, detail="شناسه یکی از شعب معتبر نیست.")
+        user.branches = branches
+    for key, value in changes.items():
+        setattr(user, key, value)
+    if changes.get("is_active") is False:
+        db.query(AuthSession).filter(AuthSession.user_id == user.id, AuthSession.revoked_at.is_(None)).update(
+            {AuthSession.revoked_at: datetime.now(timezone.utc)}, synchronize_session=False
+        )
+    db.add(AuditEvent(actor_user_id=owner.id, action="user_updated", target_user_id=user.id))
+    db.commit()
+    return {"status": "ok", "id": user.id, "role": user.role,
+            "is_active": user.is_active, "branch_ids": [b.id for b in user.branches]}
+
+@router.post("/users/{user_id}/reset-password")
+def reset_user_password(user_id: str, data: ResetPasswordInput, owner: User = Depends(require_owner),
+                        db: Session = Depends(get_db)):
+    user = db.get(User, user_id)
+    if not user or user.role == "owner":
+        raise HTTPException(status_code=404, detail="حساب قابل بازنشانی پیدا نشد.")
+    user.password_hash = hash_password(data.new_password)
+    user.must_change_password = True
+    db.query(AuthSession).filter(AuthSession.user_id == user.id, AuthSession.revoked_at.is_(None)).update(
+        {AuthSession.revoked_at: datetime.now(timezone.utc)}, synchronize_session=False
+    )
+    db.add(AuditEvent(actor_user_id=owner.id, action="user_password_reset", target_user_id=user.id))
+    db.commit()
+    return {"status": "ok", "must_change_password": True}
+
+@router.post("/logout")
+def logout(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    authorization = request.headers.get("authorization", "")
+    token = authorization[7:].strip()
+    payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+    session = db.get(AuthSession, payload.get("jti"))
+    if session and session.revoked_at is None:
+        session.revoked_at = datetime.now(timezone.utc)
+        db.add(AuditEvent(actor_user_id=user.id, action="logout"))
+        db.commit()
     return {"status": "ok"}
 
 def initialize_auth():
