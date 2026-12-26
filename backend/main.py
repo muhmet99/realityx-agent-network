@@ -7,13 +7,13 @@ import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
 from auth import router as auth_router, current_user, initialize_auth, User, get_db
 from agent_hub import router as agent_hub_router, AgentRecord, seed_builtin_agents, get_enabled_agent
 from daily_ayah import router as daily_ayah_router
-from business import router as business_router
+from business import router as business_router, Sale, Expense, CashMovement, permitted_branch_ids, require_branch, _today_start
 from purchasing import router as purchasing_router
 from equipment import router as equipment_router
 from cash_sessions import router as cash_sessions_router
@@ -102,8 +102,54 @@ async def chat(payload: ChatRequest, user: User = Depends(current_user), db: Ses
     base_url = os.getenv("LLM_BASE_URL", "https://api.openai.com/v1").rstrip("/")
     model = agent.model or os.getenv("LLM_MODEL", "gpt-4o-mini")
     system_prompt = agent.system_prompt + " پاسخ را فارسی ارائه کن."
+    user_message = payload.message
+    # Read-only live business context for authorized finance roles. No writes or
+    # mutations are exposed through the conversational endpoint.
+    normalized = user_message.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
+    asks_today_sales = any(term in normalized for term in ("فروش امروز", "درآمد امروز", "میزان فروش امروز", "گزارش فروش امروز"))
+    if asks_today_sales:
+        if user.role not in {"owner", "branch_manager", "accountant"}:
+            raise HTTPException(status_code=403, detail="دسترسی به گزارش مالی برای نقش شما مجاز نیست.")
+        import re
+        match = re.search(r"شعبه\\s*(\\d+)", normalized)
+        allowed = permitted_branch_ids(user)
+        if match:
+            requested_branch = int(match.group(1))
+            require_branch(user, requested_branch, db)
+            branch_ids = [requested_branch]
+        elif allowed is None:
+            branch_ids = [b.id for b in db.scalars(select(Branch).order_by(Branch.id)).all()]
+        else:
+            branch_ids = allowed
+        if not branch_ids:
+            raise HTTPException(status_code=403, detail="برای حساب شما شعبه‌ای تعریف نشده است.")
+        start = _today_start()
+        def total(model, *filters):
+            value = db.scalar(select(func.coalesce(func.sum(model.amount_toman), 0)).where(
+                model.branch_id.in_(branch_ids), model.created_at >= start, *filters))
+            return int(value or 0)
+        sales = total(Sale)
+        cash_sales = total(Sale, Sale.payment_method == "cash")
+        card_sales = total(Sale, Sale.payment_method == "card")
+        expenses = total(Expense)
+        rows = []
+        for branch in db.scalars(select(Branch).where(Branch.id.in_(branch_ids)).order_by(Branch.id)).all():
+            branch_sales = db.scalar(select(func.coalesce(func.sum(Sale.amount_toman), 0)).where(
+                Sale.branch_id == branch.id, Sale.created_at >= start))
+            rows.append({"شعبه": branch.name, "فروش_امروز_تومان": int(branch_sales or 0)})
+        context = {
+            "تاریخ_کاری": datetime.now(ZoneInfo("Asia/Tehran")).date().isoformat(),
+            "تعداد_شعب_مجاز": len(branch_ids), "فروش_امروز_تومان": sales,
+            "فروش_نقدی_تومان": cash_sales, "فروش_کارتخوان_تومان": card_sales,
+            "هزینه_امروز_تومان": expenses, "شعب": rows
+        }
+        system_prompt += (
+            "\\nاطلاعات زیر مستقیماً از پایگاه داده مهدیار و فقط برای شعب مجاز این کاربر خوانده شده است. "
+            "فقط بر اساس این داده‌ها پاسخ بده؛ ارقام را حدس نزن و واحد همه مبالغ تومان است. "
+            "داده‌ها: " + json.dumps(context, ensure_ascii=False)
+        )
     request_body = {"model": model, "messages": [
-        {"role": "system", "content": system_prompt}, {"role": "user", "content": payload.message}],
+        {"role": "system", "content": system_prompt}, {"role": "user", "content": user_message}],
         "temperature": 0.4}
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(45.0, connect=10.0)) as client:
