@@ -165,7 +165,11 @@ private fun VoiceAssistantScreen(
     DisposableEffect(context) {
         val engine = TextToSpeech(context) { result ->
             if (result == TextToSpeech.SUCCESS) {
-                tts?.language = Locale("fa", "IR")
+                val languageResult = engine.setLanguage(Locale("fa", "IR"))
+                if (languageResult == TextToSpeech.LANG_MISSING_DATA ||
+                    languageResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    status = "صدای فارسی روی گوشی نصب نیست؛ پاسخ متنی همچنان نمایش داده می‌شود."
+                }
             }
         }
         tts = engine
@@ -221,6 +225,7 @@ private fun VoiceAssistantScreen(
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
         onDispose {
+            recognizer?.cancel()
             recognizer?.destroy()
             engine.stop()
             engine.shutdown()
