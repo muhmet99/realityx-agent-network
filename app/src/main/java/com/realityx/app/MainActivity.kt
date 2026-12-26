@@ -162,7 +162,12 @@ private fun MahdyarApp(context: Context) {
                     MainTab.OPERATIONS -> OperationsScreen(padding)
                     MainTab.REPORTS -> ReportsScreen(padding)
                     MainTab.ACCOUNT -> AccountScreen(padding, serverStatus, apiUrl) {
-                        urlDraft = apiUrl; tokenDraft = token; settingsOpen = true
+                        scope.launch {
+                            if (token.isNotBlank()) {
+                                try { withContext(Dispatchers.IO) { apiRequest(apiUrl, "/v1/auth/logout", "POST", token, JSONObject()) } } catch (_: Exception) {}
+                            }
+                            token = ""; signedInUser = JSONObject(); loginOpen = apiUrl.isNotBlank(); passwordDraft = ""
+                        }
                     }
                 }
             }
