@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import DateTime, ForeignKey, Integer, String, select, func
+from sqlalchemy import DateTime, ForeignKey, Integer, String, UniqueConstraint, select, func
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from auth import Base, Branch, User, current_user, get_db
@@ -44,6 +44,38 @@ class CashMovement(Base):
     amount_toman: Mapped[int] = mapped_column(Integer)
     description: Mapped[str] = mapped_column(String(500), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
+
+
+class InventoryItem(Base):
+    __tablename__ = "inventory_items"
+    __table_args__ = (UniqueConstraint("branch_id", "name", name="uq_inventory_branch_name"),)
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    branch_id: Mapped[int] = mapped_column(ForeignKey("branches.id"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    unit: Mapped[str] = mapped_column(String(24), default="عدد")
+    quantity: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class InventoryMovement(Base):
+    __tablename__ = "inventory_movements"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("inventory_items.id"), index=True)
+    branch_id: Mapped[int] = mapped_column(ForeignKey("branches.id"), index=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    movement_type: Mapped[str] = mapped_column(String(12))
+    quantity: Mapped[int] = mapped_column(Integer)
+    description: Mapped[str] = mapped_column(String(500), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
+
+
+class InventoryAdjustmentInput(BaseModel):
+    branch_id: int = Field(ge=1, le=9)
+    item_name: str = Field(min_length=2, max_length=120)
+    unit: str = Field(default="عدد", min_length=1, max_length=24)
+    movement_type: Literal["in", "out"]
+    quantity: int = Field(gt=0, le=1_000_000)
+    description: str = Field(default="", max_length=500)
 
 
 class SaleInput(BaseModel):
@@ -245,6 +277,51 @@ def profit_loss_report(
             "branch_count": len(branch_ids), "sales_toman": total_sales,
             "expenses_toman": total_expenses,
             "net_result_toman": total_sales - total_expenses, "branches": rows}
+
+@router.get("/inventory")
+def list_inventory(branch_id: int = Query(ge=1, le=9),
+                   user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_branch(user, branch_id, db)
+    items = db.scalars(select(InventoryItem).where(
+        InventoryItem.branch_id == branch_id).order_by(InventoryItem.name)).all()
+    return {"branch_id": branch_id, "items": [
+        {"id": item.id, "name": item.name, "unit": item.unit,
+         "quantity": item.quantity, "updated_at": item.updated_at.isoformat()}
+        for item in items
+    ]}
+
+
+@router.post("/inventory/adjustments", status_code=201)
+def adjust_inventory(data: InventoryAdjustmentInput,
+                     user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_branch(user, data.branch_id, db)
+    if user.role not in {"owner", "branch_manager", "warehouse"}:
+        raise HTTPException(status_code=403, detail="مدیریت موجودی برای نقش شما مجاز نیست.")
+    name = data.item_name.strip()
+    item = db.scalar(select(InventoryItem).where(
+        InventoryItem.branch_id == data.branch_id, InventoryItem.name == name))
+    if item is None:
+        if data.movement_type == "out":
+            raise HTTPException(status_code=409, detail="کالای موردنظر در انبار این شعبه موجود نیست.")
+        item = InventoryItem(branch_id=data.branch_id, name=name, unit=data.unit.strip(), quantity=0)
+        db.add(item)
+        db.flush()
+    if item.unit != data.unit.strip():
+        raise HTTPException(status_code=409, detail="واحد کالای موجود با واحد درخواستی متفاوت است.")
+    new_quantity = item.quantity + data.quantity if data.movement_type == "in" else item.quantity - data.quantity
+    if new_quantity < 0:
+        raise HTTPException(status_code=409, detail="موجودی کافی نیست؛ خروجی بیشتر از موجودی مجاز نیست.")
+    item.quantity = new_quantity
+    item.updated_at = datetime.now(timezone.utc)
+    movement = InventoryMovement(item_id=item.id, branch_id=data.branch_id, created_by=user.id,
+                                 movement_type=data.movement_type, quantity=data.quantity,
+                                 description=data.description.strip())
+    db.add(movement)
+    db.commit()
+    db.refresh(item)
+    return {"item_id": item.id, "branch_id": item.branch_id, "name": item.name,
+            "unit": item.unit, "quantity": item.quantity, "movement_type": data.movement_type}
+
 
 @router.get("/transactions")
 def list_transactions(branch_id: int = Query(ge=1, le=9), limit: int = Query(default=30, ge=1, le=100),
