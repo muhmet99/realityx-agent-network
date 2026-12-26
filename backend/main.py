@@ -1,14 +1,21 @@
 import os
 from collections import defaultdict, deque
 from time import monotonic
+from pathlib import Path
 
 import httpx
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from auth import router as auth_router, current_user, initialize_auth, User
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
-app = FastAPI(title="MAHDYAR API", version="0.4.0")
+from auth import router as auth_router, current_user, initialize_auth, User, get_db
+from agent_hub import router as agent_hub_router, AgentRecord, seed_builtin_agents, get_enabled_agent
+
+app = FastAPI(title="MAHDYAR API", version="0.5.0")
 app.include_router(auth_router)
+app.include_router(agent_hub_router)
 
 _rate_events: dict[str, deque[float]] = defaultdict(deque)
 RATE_LIMIT = int(os.getenv("RATE_LIMIT_PER_MINUTE", "30"))
@@ -16,6 +23,11 @@ RATE_LIMIT = int(os.getenv("RATE_LIMIT_PER_MINUTE", "30"))
 @app.on_event("startup")
 def startup():
     initialize_auth()
+    with SessionLocalForStartup() as db:
+        seed_builtin_agents(db)
+
+# Keep startup session construction local to avoid exposing a global DB session.
+from auth import SessionLocal as SessionLocalForStartup
 
 @app.middleware("http")
 async def protect_api(request: Request, call_next):
@@ -36,15 +48,6 @@ class AgentDefinition(BaseModel):
     name: str
     description: str
 
-AGENTS: dict[str, dict[str, str]] = {
-    "general": {"name": "دستیار عمومی", "description": "دستیار فارسی برای کارهای عمومی و هماهنگی درخواست‌ها.",
-                "system": "تو دستیار عمومی مهدیار هستی. دقیق، مفید و شفاف پاسخ بده. در صورت امکان فارسی پاسخ بده."},
-    "researcher": {"name": "پژوهشگر", "description": "تحلیل، تحقیق و جمع‌بندی موضوعات.",
-                   "system": "تو ایجنت پژوهشگر مهدیار هستی. ادعاهای نامطمئن را مشخص کن، واقعیت را از فرضیه جدا کن و منبع‌سازی نکن."},
-    "coder": {"name": "برنامه‌نویس", "description": "کمک به طراحی، نوشتن و عیب‌یابی نرم‌افزار.",
-              "system": "تو ایجنت برنامه‌نویس مهدیار هستی. راه‌حل‌های دقیق، امن و قابل اجرا ارائه بده و محدودیت‌ها را صریح بگو."},
-}
-
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=12000)
     agent_id: str = Field(default="general", min_length=1, max_length=64)
@@ -57,25 +60,28 @@ class ChatResponse(BaseModel):
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "service": "mahd yar-api".replace(" ", ""),
-            "llm_configured": bool(os.getenv("LLM_API_KEY"))}
+    return {"status": "ok", "service": "mahdyar-api", "llm_configured": bool(os.getenv("LLM_API_KEY"))}
+
+@app.get("/owner/agent-hub", include_in_schema=False)
+async def owner_agent_hub():
+    return FileResponse(Path(__file__).with_name("agent_hub.html"), media_type="text/html")
 
 @app.get("/v1/agents")
-async def list_agents(user: User = Depends(current_user)):
-    return {"agents": [AgentDefinition(id=agent_id, name=item["name"], description=item["description"])
-                       for agent_id, item in AGENTS.items()]}
+async def list_agents(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    agents = db.scalars(select(AgentRecord).where(AgentRecord.enabled.is_(True)).order_by(AgentRecord.name)).all()
+    return {"agents": [AgentDefinition(id=a.id, name=a.name, description=a.description) for a in agents]}
 
 @app.post("/v1/chat", response_model=ChatResponse)
-async def chat(payload: ChatRequest, user: User = Depends(current_user)):
-    agent = AGENTS.get(payload.agent_id)
+async def chat(payload: ChatRequest, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    agent = get_enabled_agent(db, payload.agent_id)
     if agent is None:
-        raise HTTPException(status_code=404, detail="ایجنت انتخاب‌شده وجود ندارد.")
+        raise HTTPException(status_code=404, detail="ایجنت انتخاب‌شده وجود ندارد یا غیرفعال است.")
     api_key = os.getenv("LLM_API_KEY")
     if not api_key:
         raise HTTPException(status_code=503, detail="موتور هوش مصنوعی هنوز پیکربندی نشده است.")
     base_url = os.getenv("LLM_BASE_URL", "https://api.openai.com/v1").rstrip("/")
-    model = os.getenv("LLM_MODEL", "gpt-4o-mini")
-    system_prompt = agent["system"] + " پاسخ را فارسی ارائه کن."
+    model = agent.model or os.getenv("LLM_MODEL", "gpt-4o-mini")
+    system_prompt = agent.system_prompt + " پاسخ را فارسی ارائه کن."
     request_body = {"model": model, "messages": [
         {"role": "system", "content": system_prompt}, {"role": "user", "content": payload.message}],
         "temperature": 0.4}
