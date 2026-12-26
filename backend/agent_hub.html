@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MAHDYAR Agent Hub</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--panel:#131e30;--line:#26364d;--txt:#edf3fb;--muted:#9fb0c6;--accent:#69a7ff;--bad:#ff8c8c}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(145deg,#0b1220,#101d31);color:var(--txt);font:15px system-ui,sans-serif}
+main{max-width:980px;margin:36px auto;padding:18px}.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+h1{font-size:25px;margin:0}p,.muted{color:var(--muted)}.panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px;margin-top:18px}
+input,textarea,button{font:inherit;border-radius:10px;padding:12px;border:1px solid var(--line);background:#0d1727;color:var(--txt);width:100%}
+textarea{min-height:110px;resize:vertical}label{display:block;color:var(--muted);margin:12px 0 6px}
+button{background:#245ba4;border:0;cursor:pointer;font-weight:700;margin-top:14px}button.secondary{background:#26364d}button.danger{background:#743b45}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}.agent{border:1px solid var(--line);border-radius:12px;padding:14px;background:#0e1929}.agent h3{margin:0 0 8px}.pill{font-size:12px;color:#a8d1ff}.hidden{display:none}.msg{margin-top:12px;color:#ffd28a;white-space:pre-wrap}
+small{color:var(--muted)}.row{display:flex;gap:8px}.row button{flex:1}
+</style></head>
+<body><main>
+<div class="top"><div><h1>MAHDYAR Agent Hub</h1><p>مرکز اختصاصی مالک برای ساخت و مدیریت ایجنت‌ها</p></div><button id="logout" class="secondary hidden" style="width:auto">خروج امن</button></div>
+<section id="login" class="panel"><h2>ورود مالک</h2><label>نام کاربری</label><input id="username" autocomplete="username"><label>رمز عبور</label><input id="password" type="password" autocomplete="current-password"><button id="loginBtn">ورود به پنل</button><div id="loginMsg" class="msg"></div></section>
+<section id="workspace" class="hidden">
+<div class="panel"><div class="top"><h2>ایجنت‌های ثبت‌شده</h2><button id="refresh" class="secondary" style="width:auto">به‌روزرسانی</button></div><div id="agents" class="grid"></div></div>
+<div class="panel"><h2>افزودن ایجنت جدید</h2><form id="create">
+<label>شناسه یکتا (انگلیسی، بدون فاصله)</label><input name="id" pattern="[a-z0-9][a-z0-9_-]*" required maxlength="64" placeholder="مثلاً inventory_assistant">
+<label>نام نمایشی</label><input name="name" required maxlength="120" placeholder="دستیار انبار">
+<label>توضیح کوتاه</label><input name="description" required maxlength="500">
+<label>دستورالعمل و تخصص ایجنت</label><textarea name="system_prompt" required minlength="10" maxlength="12000" placeholder="وظیفه، محدوده مسئولیت و محدودیت‌های ایجنت را شرح بده..."></textarea>
+<label>نام مدل (اختیاری؛ خالی = مدل پیش‌فرض سرور)</label><input name="model" maxlength="120" placeholder="مثلاً gpt-4o-mini">
+<button type="submit">ذخیره ایجنت</button><div id="createMsg" class="msg"></div></form></div>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);let token=sessionStorage.getItem("mahdyar_owner_token")||"";
+async function api(path,opts={}){const r=await fetch(path,{...opts,headers:{"Content-Type":"application/json","Authorization":"Bearer "+token,...opts.headers}});let d={};try{d=await r.json()}catch{}if(!r.ok)throw Error(d.detail||"خطا در ارتباط با سرور");return d}
+function showWorkspace(){ $("login").classList.add("hidden");$("workspace").classList.remove("hidden");$("logout").classList.remove("hidden");loadAgents()}
+function showLogin(){$("login").classList.remove("hidden");$("workspace").classList.add("hidden");$("logout").classList.add("hidden")}
+async function loadAgents(){try{const d=await api("/v1/owner/agents");$("agents").innerHTML="";d.agents.forEach(a=>{const el=document.createElement("article");el.className="agent";const h=document.createElement("h3");h.textContent=a.name;const desc=document.createElement("p");desc.textContent=a.description;const meta=document.createElement("small");meta.textContent=a.id+" · "+(a.enabled?"فعال":"غیرفعال");el.append(h,desc,meta);if(a.enabled){const b=document.createElement("button");b.className="danger";b.textContent="غیرفعال‌سازی";b.onclick=async()=>{if(confirm("این ایجنت غیرفعال شود؟")){await api("/v1/owner/agents/"+encodeURIComponent(a.id),{method:"DELETE"});loadAgents()}};el.append(b)}$("agents").append(el)});if(!d.agents.length)$("agents").textContent="هنوز ایجنتی ثبت نشده است."}catch(e){$("agents").textContent=e.message}}
+$("loginBtn").onclick=async()=>{try{const d=await fetch("/v1/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({username:$("username").value,password:$("password").value})}).then(async r=>{const x=await r.json();if(!r.ok)throw Error(x.detail||"ورود ناموفق");return x});if(d.user.role!=="owner")throw Error("این پنل فقط مخصوص مالک است.");token=d.access_token;sessionStorage.setItem("mahdyar_owner_token",token);$("loginMsg").textContent="";showWorkspace()}catch(e){$("loginMsg").textContent=e.message}};
+$("create").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);const data=Object.fromEntries(f.entries());if(!data.model)delete data.model;try{await api("/v1/owner/agents",{method:"POST",body:JSON.stringify(data)});$("createMsg").textContent="ایجنت ذخیره شد.";e.target.reset();loadAgents()}catch(err){$("createMsg").textContent=err.message}};
+$("refresh").onclick=loadAgents;$("logout").onclick=()=>{sessionStorage.removeItem("mahdyar_owner_token");token="";showLogin()};
+if(token){api("/v1/auth/me").then(u=>{if(u.role!=="owner")throw Error("not owner");showWorkspace()}).catch(()=>{sessionStorage.removeItem("mahdyar_owner_token");token="";showLogin()})}
+</script></body></html>
