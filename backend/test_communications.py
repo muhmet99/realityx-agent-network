@@ -11,6 +11,7 @@ def test_communications_routes_are_registered():
         assert "/v1/internal/messages/{message_id}/reply" in paths
         assert "/v1/announcements" in paths
         assert "/v1/announcements/direct" in paths
+        assert "/v1/manager-contact" in paths
         assert "/v1/reports/profit-loss.xlsx" in paths
         assert "/v1/announcements/{announcement_id}/ack" in paths
         assert "/v1/notifications" in paths
@@ -33,6 +34,11 @@ def test_bulk_announcement_is_atomic_and_branch_scoped():
             "username": "ci-owner", "password": "CI-owner-final-password-456!"
         })
         owner_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        contact = client.put("/v1/manager-contact", headers=owner_headers, json={
+            "phone_number": "+989121234567",
+        })
+        assert contact.status_code == 200
+        assert contact.json()["phone_number"] == "+989121234567"
 
         created = client.post("/v1/announcements/bulk", headers=owner_headers, json={
             "branch_ids": [1, 3, 5], "title": "اطلاعیه آزمون", "body": "متن اطلاعیه",
@@ -88,6 +94,9 @@ def test_bulk_announcement_is_atomic_and_branch_scoped():
             "username": "ci-branch-staff", "password": "Staff-final-password-456!",
         })
         staff_headers = {"Authorization": f"Bearer {staff_login.json()['access_token']}"}
+        staff_contact = client.get("/v1/manager-contact", headers=staff_headers)
+        assert staff_contact.status_code == 200
+        assert staff_contact.json()["phone_number"] == "+989121234567"
         visible = client.get("/v1/announcements", headers=staff_headers)
         assert any(item["id"] == direct_id and item["direct"] for item in visible.json()["announcements"])
 
