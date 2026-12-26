@@ -10,7 +10,7 @@ import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select, func
+from sqlalchemy import select, func, text
 from sqlalchemy.orm import Session
 
 from auth import router as auth_router, current_user, initialize_auth, User, Branch, get_db
@@ -78,8 +78,18 @@ class ChatResponse(BaseModel):
     status: str
 
 @app.get("/health")
-async def health():
-    return {"status": "ok", "service": "mahdyar-api", "llm_configured": bool(os.getenv("LLM_API_KEY") or os.getenv("OPENAI_API_KEY"))}
+def health(db: Session = Depends(get_db)):
+    # Readiness must include the database, not merely a running API process.
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception:
+        raise HTTPException(status_code=503, detail="پایگاه داده در دسترس نیست.")
+    return {
+        "status": "ok",
+        "service": "mahdyar-api",
+        "database": "ok",
+        "llm_configured": bool(os.getenv("LLM_API_KEY") or os.getenv("OPENAI_API_KEY")),
+    }
 
 @app.get("/owner/agent-hub", include_in_schema=False)
 async def owner_agent_hub():
