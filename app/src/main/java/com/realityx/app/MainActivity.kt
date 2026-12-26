@@ -1915,7 +1915,7 @@ private fun CommunicationsScreen(
                             scope.launch {
                                 try {
                                     val audit = withContext(Dispatchers.IO) {
-                                        apiRequest(apiUrl, "/v1/announcements/\${a.optInt("id")}/status",
+                                        apiRequest(apiUrl, "/v1/announcements/${a.optInt("id")}/status",
                                             accessToken = token)
                                     }
                                     announcementAudit = audit
@@ -1923,12 +1923,12 @@ private fun CommunicationsScreen(
                             }
                         }) { Text("وضعیت دریافت و تأیید") }
                         if (announcementAudit.optInt("announcement_id") == a.optInt("id")) {
-                            Text("تأییدشده: \${announcementAudit.optInt("acknowledged_count")} از \${announcementAudit.optInt("recipient_count")} • در انتظار: \${announcementAudit.optInt("pending_count")}",
+                            Text("تأییدشده: ${announcementAudit.optInt("acknowledged_count")} از ${announcementAudit.optInt("recipient_count")} • در انتظار: ${announcementAudit.optInt("pending_count")}",
                                 color = MaterialTheme.colorScheme.secondary)
                             val deliveries = announcementAudit.optJSONArray("deliveries") ?: org.json.JSONArray()
                             for (j in 0 until deliveries.length()) {
                                 val delivery = deliveries.optJSONObject(j) ?: continue
-                                Text("\${delivery.optString("username")} • \${delivery.optString("branch_names")} • " +
+                                Text("${delivery.optString("username")} • ${delivery.optString("branch_names")} • " +
                                     if (delivery.optBoolean("acknowledged")) "تأیید کرده" else "در انتظار تأیید",
                                     style = MaterialTheme.typography.bodySmall)
                             }
