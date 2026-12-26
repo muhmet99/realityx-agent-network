@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -874,9 +875,13 @@ private fun CommunicationsScreen(
     padding: PaddingValues, apiUrl: String, token: String, role: String, branches: List<BranchUi>
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val phonePrefs = remember { context.getSharedPreferences("mahdyar", Context.MODE_PRIVATE) }
+    var managerPhone by remember { mutableStateOf(phonePrefs.getString("manager_phone", "") ?: "") }
     var messages by remember { mutableStateOf(org.json.JSONArray()) }
     var notifications by remember { mutableStateOf(org.json.JSONArray()) }
     var announcements by remember { mutableStateOf(org.json.JSONArray()) }
+    var staffUsers by remember { mutableStateOf(org.json.JSONArray()) }
     var unread by remember { mutableIntStateOf(0) }
     var subject by remember { mutableStateOf("") }
     var body by remember { mutableStateOf("") }
@@ -884,18 +889,23 @@ private fun CommunicationsScreen(
     var announcementTitle by remember { mutableStateOf("") }
     var announcementBody by remember { mutableStateOf("") }
     var announcementBranch by remember { mutableStateOf("0") }
+    var directTarget by remember { mutableStateOf(JSONObject()) }
+    var directTitle by remember { mutableStateOf("") }
+    var directBody by remember { mutableStateOf("") }
+    var showStaffPicker by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val isOwner = role == "owner"
     val announcementTargetTokens = announcementBranch.normalizedDigits()
-        .split(Regex("[,،\\s]+"))
-        .filter { it.isNotBlank() }
+        .split(Regex("[,،\\s]+")).filter { it.isNotBlank() }
     val announcementTargets = announcementTargetTokens.mapNotNull { it.toIntOrNull() }
     val validAnnouncementTargets = announcementTargetTokens.isNotEmpty() &&
         announcementTargets.size == announcementTargetTokens.size &&
         announcementTargets.distinct().size == announcementTargets.size &&
         (if (announcementTargets.contains(0)) announcementTargets == listOf(0)
          else announcementTargets.all { it in 1..9 })
+    val branchName = branches.firstOrNull { it.number == (branchId.toIntOrNull() ?: -1) }?.title
+        ?: branches.firstOrNull()?.title ?: "شعبه تخصیص‌یافته"
 
     fun refresh() {
         scope.launch {
@@ -905,13 +915,15 @@ private fun CommunicationsScreen(
                     val m = apiRequest(apiUrl, "/v1/internal/messages", accessToken = token)
                     val a = apiRequest(apiUrl, "/v1/announcements", accessToken = token)
                     val n = if (isOwner) apiRequest(apiUrl, "/v1/notifications", accessToken = token) else JSONObject()
-                    Triple(m, a, n)
+                    val u = if (isOwner) apiRequest(apiUrl, "/v1/auth/users", accessToken = token) else JSONObject()
+                    arrayOf(m, a, n, u)
                 }
-                messages = data.first.optJSONArray("messages") ?: org.json.JSONArray()
-                announcements = data.second.optJSONArray("announcements") ?: org.json.JSONArray()
-                notifications = data.third.optJSONArray("notifications") ?: org.json.JSONArray()
-                unread = data.third.optInt("unread_count")
-                status = "اطلاعات به‌روز شد"
+                messages = data[0].optJSONArray("messages") ?: org.json.JSONArray()
+                announcements = data[1].optJSONArray("announcements") ?: org.json.JSONArray()
+                notifications = data[2].optJSONArray("notifications") ?: org.json.JSONArray()
+                unread = data[2].optInt("unread_count")
+                staffUsers = data[3].optJSONArray("users") ?: org.json.JSONArray()
+                status = "اطلاعات ارتباطات به‌روز شد"
             } catch (e: Exception) { status = e.message ?: "دریافت اطلاعات ناموفق بود" }
             finally { busy = false }
         }
@@ -919,16 +931,25 @@ private fun CommunicationsScreen(
 
     LaunchedEffect(token) { refresh() }
 
+    val quickTemplates = listOf(
+        "خرابی دستگاه" to "گزارش خرابی دستگاه\nنام دستگاه: \nشرح مشکل: \nاز چه زمانی: \nوضعیت فعلی: \nمیزان فوریت: فوری/عادی",
+        "مشکل کارت‌خوان" to "گزارش مشکل کارت‌خوان\nشماره پایانه: \nشرح خطا: \nمبلغ/تراکنش مرتبط: \nزمان وقوع: ",
+        "کمبود ملزومات" to "درخواست تأمین ملزومات\nنوع کالا: کاغذ/تونر/سایر\nموجودی فعلی: \nمقدار موردنیاز: \nمیزان فوریت: ",
+        "گزارش پایان شیفت" to "گزارش پایان شیفت\nتعداد سفارش: \nفروش نقدی: \nفروش کارت‌خوان: \nهزینه‌ها: \nمغایرت صندوق: \nتوضیحات: ",
+        "درخواست مرخصی" to "درخواست مرخصی\nتاریخ شروع: \nتاریخ پایان: \nعلت: \nفرد جایگزین پیشنهادی: ",
+        "گزارش فوری" to "گزارش فوری\nموضوع: \nشرح اتفاق: \nاقدام انجام‌شده: \nکمک موردنیاز: "
+    )
+
     Column(
         Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(if (isOwner) "مرکز ارتباطات مدیریت" else "صندوق پیام و ابلاغیه‌ها",
+                Text(if (isOwner) "مرکز فرمان ارتباطات" else "میز ارتباط مستقیم با مدیریت",
                     style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text(if (isOwner) "پیام‌های کارکنان و ابلاغیه‌های ۹ شعبه" else "ارتباط مستقیم با مدیریت مجموعه",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (isOwner) "صندوق پیام، ابلاغیه گروهی و پیام خصوصی کارکنان"
+                     else "حساب شما • $branchName", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             TextButton(onClick = { refresh() }, enabled = !busy) { Text("به‌روزرسانی") }
         }
@@ -937,20 +958,23 @@ private fun CommunicationsScreen(
         if (isOwner) {
             Card {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("اعلان‌های جدید کارکنان  •  $unread خوانده‌نشده", fontWeight = FontWeight.Bold)
+                    Text("صندوق هوشمند پیام‌های کارکنان • $unread خوانده‌نشده", fontWeight = FontWeight.Bold)
                     if (notifications.length() == 0) Text("اعلان جدیدی وجود ندارد.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     for (i in 0 until notifications.length()) {
                         val n = notifications.optJSONObject(i) ?: continue
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                             Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Text(n.optString("title"), fontWeight = FontWeight.SemiBold)
-                                Text("شعبه ${n.optInt("branch_id")}  •  پیام شماره ${n.optInt("message_id")}")
+                                val bName = branches.firstOrNull { it.number == n.optInt("branch_id") }?.title ?: "شعبه ${n.optInt("branch_id")}"
+                                Text("$bName • پیام شماره ${n.optInt("message_id")}")
                                 Text(n.optString("body"))
                                 if (!n.optBoolean("is_read")) {
                                     TextButton(onClick = {
                                         scope.launch {
                                             try {
-                                                withContext(Dispatchers.IO) { apiRequest(apiUrl, "/v1/notifications/${n.optInt("id")}/read", "POST", token, JSONObject()) }
+                                                withContext(Dispatchers.IO) {
+                                                    apiRequest(apiUrl, "/v1/notifications/${n.optInt("id")}/read", "POST", token, JSONObject())
+                                                }
                                                 refresh()
                                             } catch (e: Exception) { status = e.message ?: "خطا" }
                                         }
@@ -963,72 +987,156 @@ private fun CommunicationsScreen(
             }
             Card {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("صدور ابلاغیه", fontWeight = FontWeight.Bold)
+                    Text("ابلاغیه یک‌طرفه گروهی", fontWeight = FontWeight.Bold)
+                    Text("برای همه شعب یا چند شعبه منتخب؛ کارکنان فقط دریافت و تأیید می‌کنند.")
                     OutlinedTextField(announcementTitle, { announcementTitle = it }, label = { Text("عنوان ابلاغیه") }, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(announcementBody, { announcementBody = it }, label = { Text("متن ابلاغیه") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
-                    OutlinedTextField(
-                        announcementBranch,
-                        { announcementBranch = it.normalizedDigits() },
-                        label = { Text("شعب هدف؛ صفر = همه، یا چند شماره مثل ۱،۳،۵") },
-                        supportingText = { Text("برای ارسال به چند شعبه، شماره‌ها را با ویرگول جدا کنید.") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Button(enabled = !busy && announcementTitle.length >= 2 && announcementBody.length >= 2 &&
-                        validAnnouncementTargets, onClick = {
-                        scope.launch {
-                            busy = true
-                            try {
-                                val selectedBranches = if (announcementTargets == listOf(0)) (1..9).toList() else announcementTargets
-                                withContext(Dispatchers.IO) {
-                                    val branchArray = org.json.JSONArray()
-                                    selectedBranches.forEach { branchArray.put(it) }
-                                    apiRequest(apiUrl, "/v1/announcements/bulk", "POST", token,
-                                        JSONObject().put("title", announcementTitle).put("body", announcementBody)
-                                            .put("branch_ids", branchArray))
-                                }
-                                announcementTitle = ""; announcementBody = ""
-                                status = "ابلاغیه به‌صورت یکپارچه برای " + selectedBranches.size + " شعبه ثبت شد"
-                                refresh()
-                            } catch (e: Exception) { status = e.message ?: "ثبت ابلاغیه ناموفق بود" }
-                            finally { busy = false }
-                        }
-                    }) { Text("ارسال ابلاغیه") }
+                    OutlinedTextField(announcementBranch, { announcementBranch = it.normalizedDigits() },
+                        label = { Text("صفر = همه شعب؛ یا شماره‌ها مثل ۱،۳،۵") },
+                        supportingText = { Text("ارسال گروهی فقط به شعب انتخاب‌شده انجام می‌شود.") },
+                        modifier = Modifier.fillMaxWidth())
+                    Button(enabled = !busy && announcementTitle.length >= 2 && announcementBody.length >= 2 && validAnnouncementTargets,
+                        onClick = {
+                            scope.launch {
+                                busy = true
+                                try {
+                                    val selectedBranches = if (announcementTargets == listOf(0)) (1..9).toList() else announcementTargets
+                                    withContext(Dispatchers.IO) {
+                                        val ids = org.json.JSONArray()
+                                        selectedBranches.forEach { ids.put(it) }
+                                        apiRequest(apiUrl, "/v1/announcements/bulk", "POST", token,
+                                            JSONObject().put("title", announcementTitle).put("body", announcementBody).put("branch_ids", ids))
+                                    }
+                                    announcementTitle = ""; announcementBody = ""
+                                    status = "ابلاغیه برای ${selectedBranches.size} شعبه ثبت شد."
+                                    refresh()
+                                } catch (e: Exception) { status = e.message ?: "ثبت ابلاغیه ناموفق بود" }
+                                finally { busy = false }
+                            }
+                        }) { Text("ارسال ابلاغیه گروهی") }
                 }
+            }
+            Card {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("پیام یک‌طرفه و اختصاصی به یک کارمند", fontWeight = FontWeight.Bold)
+                    val selectedName = directTarget.optString("username").ifBlank { "هنوز کارمندی انتخاب نشده" }
+                    OutlinedButton(onClick = { showStaffPicker = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("انتخاب کارمند: $selectedName")
+                    }
+                    OutlinedTextField(directTitle, { directTitle = it }, label = { Text("عنوان پیام خصوصی") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(directBody, { directBody = it }, label = { Text("متن پیام") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
+                    Button(enabled = !busy && directTarget.optString("id").isNotBlank() && directTitle.length >= 2 && directBody.length >= 2,
+                        onClick = {
+                            scope.launch {
+                                busy = true
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        apiRequest(apiUrl, "/v1/announcements/direct", "POST", token,
+                                            JSONObject().put("user_id", directTarget.optString("id"))
+                                                .put("title", directTitle).put("body", directBody))
+                                    }
+                                    directTitle = ""; directBody = ""; status = "پیام خصوصی برای کارمند ارسال شد."
+                                    refresh()
+                                } catch (e: Exception) { status = e.message ?: "ارسال پیام خصوصی ناموفق بود" }
+                                finally { busy = false }
+                            }
+                        }) { Text("ارسال پیام مستقیم") }
+                }
+            }
+            if (showStaffPicker) {
+                AlertDialog(
+                    onDismissRequest = { showStaffPicker = false },
+                    title = { Text("انتخاب کارمند") },
+                    text = {
+                        Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for (i in 0 until staffUsers.length()) {
+                                val u = staffUsers.optJSONObject(i) ?: continue
+                                if (!u.optBoolean("is_active") || u.optString("role") == "owner") continue
+                                TextButton(onClick = { directTarget = u; showStaffPicker = false },
+                                    modifier = Modifier.fillMaxWidth()) {
+                                    val ids = u.optJSONArray("branch_ids")
+                                    val branchText = if (ids == null) "" else (0 until ids.length()).joinToString("،") { ids.optString(it) }
+                                    Text("${u.optString("username")}  •  شعبه $branchText")
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = { TextButton(onClick = { showStaffPicker = false }) { Text("بستن") } }
+                )
             }
         } else {
             Card {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("ارسال پیام به مدیریت", fontWeight = FontWeight.Bold)
-                    OutlinedTextField(branchId, { branchId = it.normalizedDigits() }, label = { Text("شماره شعبه شما") }, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(subject, { subject = it }, label = { Text("موضوع پیام") }, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(body, { body = it }, label = { Text("متن پیام") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
-                    Button(enabled = !busy && subject.length >= 2 && body.length >= 2 && (branchId.toIntOrNull() ?: -1) in 1..9, onClick = {
-                        scope.launch {
-                            busy = true
-                            try {
-                                withContext(Dispatchers.IO) {
-                                    apiRequest(apiUrl, "/v1/internal/messages", "POST", token,
-                                        JSONObject().put("branch_id", branchId.toInt()).put("subject", subject).put("body", body))
-                                }
-                                subject = ""; body = ""; status = "پیام شما برای مدیریت ارسال شد"; refresh()
-                            } catch (e: Exception) { status = e.message ?: "ارسال پیام ناموفق بود" }
-                            finally { busy = false }
+                    Text("تماس سریع با مدیریت", fontWeight = FontWeight.Bold)
+                    OutlinedTextField(managerPhone, {
+                        managerPhone = it
+                        phonePrefs.edit().putString("manager_phone", it).apply()
+                    }, label = { Text("شماره تماس مدیریت") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    Button(enabled = managerPhone.any { it.isDigit() }, onClick = {
+                        try {
+                            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${managerPhone.trim()}")))
+                        } catch (_: Exception) { status = "امکان بازکردن شماره‌گیر وجود ندارد." }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("☎ تماس با مدیریت") }
+                    Text("شماره تماس روی همین گوشی ذخیره می‌شود؛ تماس با تأیید خود شما در شماره‌گیر انجام می‌شود.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Card {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("ارسال گزارش یا درخواست به مدیریت", fontWeight = FontWeight.Bold)
+                    Text("میان‌برهای آماده برای ثبت سریع گزارش؛ متن را قبل از ارسال تکمیل کنید.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        quickTemplates.forEach { template ->
+                            OutlinedButton(onClick = { subject = template.first; body = template.second }) {
+                                Text(template.first)
+                            }
                         }
-                    }) { Text("ارسال پیام") }
+                    }
+                    if (branches.size > 1) {
+                        OutlinedTextField(branchId, { branchId = it.normalizedDigits() },
+                            label = { Text("شماره شعبه ارسال‌کننده") }, modifier = Modifier.fillMaxWidth())
+                    } else {
+                        Text("ارسال از طرف: $branchName", color = MaterialTheme.colorScheme.secondary)
+                    }
+                    OutlinedTextField(subject, { subject = it }, label = { Text("موضوع گزارش") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(body, { body = it }, label = { Text("شرح گزارش / درخواست") },
+                        modifier = Modifier.fillMaxWidth(), minLines = 5)
+                    Button(enabled = !busy && subject.length >= 2 && body.length >= 2 &&
+                        (branchId.toIntOrNull() ?: branches.firstOrNull()?.number ?: -1) in 1..9,
+                        onClick = {
+                            scope.launch {
+                                busy = true
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        apiRequest(apiUrl, "/v1/internal/messages", "POST", token,
+                                            JSONObject().put("branch_id", branchId.toIntOrNull() ?: branches.firstOrNull()?.number)
+                                                .put("subject", subject).put("body", body))
+                                    }
+                                    subject = ""; body = ""; status = "گزارش شما همراه با نام شعبه برای مدیریت ارسال شد."
+                                    refresh()
+                                } catch (e: Exception) { status = e.message ?: "ارسال پیام ناموفق بود" }
+                                finally { busy = false }
+                            }
+                        }, modifier = Modifier.fillMaxWidth()) { Text("ارسال به مدیریت") }
                 }
             }
         }
 
         Card {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(if (isOwner) "پیام‌های دریافتی کارکنان" else "پیام‌های من و پاسخ مدیریت",
+                Text(if (isOwner) "پیام‌ها و گزارش‌های دریافتی کارکنان" else "پیام‌های من و پاسخ مدیریت",
                     fontWeight = FontWeight.Bold)
                 if (messages.length() == 0) Text("پیامی ثبت نشده است.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 for (i in 0 until messages.length()) {
                     val m = messages.optJSONObject(i) ?: continue
                     Divider()
                     Text(m.optString("subject"), fontWeight = FontWeight.SemiBold)
-                    Text("شعبه ${m.optInt("branch_id")}  •  ${m.optString("status")}")
+                    val branchText = m.optString("branch_name").ifBlank { "شعبه ${m.optInt("branch_id")}" }
+                    Text("$branchText • ${m.optString("sender_username")} • ${m.optString("status")}",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(m.optString("body"))
                     if (m.optString("reply").isNotBlank()) {
                         Text("پاسخ مدیریت: ${m.optString("reply")}", color = MaterialTheme.colorScheme.secondary)
@@ -1054,22 +1162,25 @@ private fun CommunicationsScreen(
 
         Card {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("ابلاغیه‌های مدیریت", fontWeight = FontWeight.Bold)
+                Text("ابلاغیه‌ها و پیام‌های مدیریت", fontWeight = FontWeight.Bold)
                 if (announcements.length() == 0) Text("ابلاغیه‌ای وجود ندارد.")
                 for (i in 0 until announcements.length()) {
                     val a = announcements.optJSONObject(i) ?: continue
                     Divider()
                     Text(a.optString("title"), fontWeight = FontWeight.SemiBold)
+                    Text(a.optString("branch_name"))
                     Text(a.optString("body"))
                     if (!a.optBoolean("acknowledged")) {
                         TextButton(onClick = {
                             scope.launch {
                                 try {
-                                    withContext(Dispatchers.IO) { apiRequest(apiUrl, "/v1/announcements/${a.optInt("id")}/ack", "POST", token, JSONObject()) }
+                                    withContext(Dispatchers.IO) {
+                                        apiRequest(apiUrl, "/v1/announcements/${a.optInt("id")}/ack", "POST", token, JSONObject())
+                                    }
                                     refresh()
                                 } catch (e: Exception) { status = e.message ?: "ثبت تأیید ناموفق بود" }
                             }
-                        }) { Text("تأیید دریافت ابلاغیه") }
+                        }) { Text("تأیید دریافت پیام") }
                     } else Text("دریافت تأیید شده است", color = MaterialTheme.colorScheme.secondary)
                 }
             }
