@@ -160,7 +160,7 @@ private fun MahdyarApp(context: Context) {
                             }
                         })
                     MainTab.BRANCHES -> BranchesScreen(padding, branches)
-                    MainTab.OPERATIONS -> OperationsScreen(padding)
+                    MainTab.OPERATIONS -> OperationsScreen(padding, apiUrl, token, branches) { }
                     MainTab.REPORTS -> ReportsScreen(padding)
                     MainTab.ACCOUNT -> AccountScreen(padding, serverStatus, apiUrl) {
                         scope.launch {
@@ -414,22 +414,90 @@ private fun BranchesScreen(padding: PaddingValues, branches: List<BranchUi>) {
 }
 
 @Composable
-private fun OperationsScreen(padding: PaddingValues) {
-    Column(Modifier.fillMaxSize().padding(padding).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        ScreenHeading("عملیات روزانه", "ثبت رویدادهای مالی و اجرایی شعب")
-        listOf("ثبت فروش و دریافت وجه", "ثبت هزینه شعبه", "واریز یا برداشت از صندوق", "ثبت خرید و ورود کالا", "ثبت تعمیرات دستگاه").forEach { label ->
-            Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Row(Modifier.fillMaxWidth().padding(17.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("＋", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleLarge)
-                    Spacer(Modifier.width(12.dp))
-                    Text(label, fontWeight = FontWeight.Medium)
-                    Spacer(Modifier.weight(1f))
-                    Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun OperationsScreen(
+    padding: PaddingValues,
+    apiUrl: String,
+    token: String,
+    branches: List<BranchUi>,
+    onRefresh: () -> Unit
+) {
+    var branchId by remember { mutableStateOf(branches.firstOrNull()?.number?.toString() ?: "1") }
+    var amount by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf("عمومی") }
+    var paymentMethod by remember { mutableStateOf("cash") }
+    var busy by remember { mutableStateOf(false) }
+    var resultMessage by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+
+    fun submit(path: String, payload: JSONObject) {
+        if (apiUrl.isBlank() || token.isBlank()) {
+            resultMessage = "ابتدا وارد حساب متصل به سرور شوید."
+            return
+        }
+        val branch = branchId.toIntOrNull()
+        val value = amount.trim().replace(",", "").toLongOrNull()
+        if (branch == null || branch !in 1..9 || value == null || value <= 0) {
+            resultMessage = "شماره شعبه و مبلغ معتبر وارد کنید."
+            return
+        }
+        payload.put("branch_id", branch).put("amount_toman", value)
+        busy = true
+        resultMessage = ""
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { apiRequest(apiUrl, path, "POST", token, payload) }
+                resultMessage = "عملیات با موفقیت در سرور ثبت شد."
+                amount = ""
+                description = ""
+                onRefresh()
+            } catch (e: Exception) {
+                resultMessage = e.message ?: "ثبت عملیات ناموفق بود."
+            } finally { busy = false }
+        }
+    }
+
+    Column(Modifier.fillMaxSize().padding(padding).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        ScreenHeading("عملیات روزانه", "ثبت مستقیم فروش، هزینه و گردش صندوق")
+        Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(branchId, { branchId = it.filter(Char::isDigit) },
+                    modifier = Modifier.fillMaxWidth(), label = { Text("شماره شعبه (۱ تا ۹)") }, singleLine = true)
+                OutlinedTextField(amount, { amount = it.filter { ch -> ch.isDigit() || ch == ',' } },
+                    modifier = Modifier.fillMaxWidth(), label = { Text("مبلغ به تومان") }, singleLine = true)
+                OutlinedTextField(description, { description = it }, modifier = Modifier.fillMaxWidth(),
+                    label = { Text("شرح عملیات (اختیاری)") }, maxLines = 2)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = paymentMethod == "cash", onClick = { paymentMethod = "cash" }, label = { Text("نقدی") })
+                    FilterChip(selected = paymentMethod == "card", onClick = { paymentMethod = "card" }, label = { Text("کارت‌خوان") })
                 }
+                Divider()
+                Text("ثبت فروش", fontWeight = FontWeight.Bold)
+                Button(enabled = !busy, onClick = {
+                    submit("/v1/sales", JSONObject().put("payment_method", paymentMethod).put("description", description.trim()))
+                }, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "در حال ثبت…" else "ثبت فروش") }
+                Divider()
+                Text("ثبت هزینه", fontWeight = FontWeight.Bold)
+                OutlinedTextField(category, { category = it }, modifier = Modifier.fillMaxWidth(), label = { Text("دسته هزینه") }, singleLine = true)
+                Button(enabled = !busy, onClick = {
+                    submit("/v1/expenses", JSONObject().put("payment_method", paymentMethod)
+                        .put("category", category.trim()).put("description", description.trim()))
+                }, modifier = Modifier.fillMaxWidth()) { Text("ثبت هزینه") }
+                Divider()
+                Text("گردش صندوق", fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(enabled = !busy, onClick = {
+                        submit("/v1/cash-movements", JSONObject().put("movement_type", "deposit").put("description", description.trim()))
+                    }, modifier = Modifier.weight(1f)) { Text("واریز") }
+                    OutlinedButton(enabled = !busy, onClick = {
+                        submit("/v1/cash-movements", JSONObject().put("movement_type", "withdrawal").put("description", description.trim()))
+                    }, modifier = Modifier.weight(1f)) { Text("برداشت") }
+                }
+                if (resultMessage.isNotBlank()) Text(resultMessage, color = if (resultMessage.contains("موفقیت")) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error)
             }
         }
-        Text("فرم‌های ثبت پس از اتصال API و تعیین سطح دسترسی فعال می‌شوند.", color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodySmall)
+        Text("ثبت عملیات نیازمند ورود معتبر و مجوز همان شعبه در سرور است.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     }
 }
 
