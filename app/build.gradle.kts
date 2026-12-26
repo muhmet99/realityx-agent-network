@@ -16,24 +16,6 @@ android {
         versionName = "0.1.0"
     }
 
-    flavorDimensions += "edition"
-    productFlavors {
-        create("manager") {
-            dimension = "edition"
-            applicationIdSuffix = ".manager"
-            versionNameSuffix = "-manager"
-            manifestPlaceholders["appLabel"] = "مهدیار مدیر"
-            buildConfigField("String", "APP_EDITION", "\"manager\"")
-        }
-        create("employee") {
-            dimension = "edition"
-            applicationIdSuffix = ".employee"
-            versionNameSuffix = "-employee"
-            manifestPlaceholders["appLabel"] = "مهدیار کارکنان"
-            buildConfigField("String", "APP_EDITION", "\"employee\"")
-        }
-    }
-
     buildFeatures {
         compose = true
         buildConfig = true
