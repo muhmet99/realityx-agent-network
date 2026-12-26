@@ -10,3 +10,10 @@ def test_attendance_routes_are_registered():
         assert "/v1/attendance/geofence" in paths
         assert "/v1/attendance/events" in paths
         assert "/v1/attendance/me" in paths
+
+from attendance import distance_m
+
+
+def test_geofence_distance_calculation():
+    assert distance_m(48.0, 7.0, 48.0, 7.0) == 0
+    assert 100 < distance_m(48.0, 7.0, 48.001, 7.0) < 120
