@@ -76,7 +76,7 @@ private fun RealityXApp(context: Context) {
     val scope = rememberCoroutineScope()
     val messages = remember { mutableStateListOf(ChatMessage("سلام! من REALITYX هستم. برای شروع، آدرس سرور را در تنظیمات ثبت کن.", false)) }
 
-    LaunchedEffect(apiUrl) {
+    LaunchedEffect(apiUrl, accessToken) {
         if (apiUrl.startsWith("https://")) {
             runCatching {
                 withContext(Dispatchers.IO) {
