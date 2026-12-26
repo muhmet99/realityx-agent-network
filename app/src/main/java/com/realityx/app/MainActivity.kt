@@ -88,7 +88,8 @@ private fun MahdyarApp(context: Context) {
     var serverStatus by remember { mutableStateOf(if (apiUrl.isBlank()) "سرور هنوز تنظیم نشده" else "برای ورود آماده است") }
     var checking by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val branches = remember { (1..9).map { BranchUi(it, "شعبه $it", "صندوق و گزارش مستقل") } }
+    var branches by remember { mutableStateOf((1..9).map { BranchUi(it, "شعبه $it", "در انتظار دریافت از سرور") }) }
+    var dashboardData by remember { mutableStateOf(JSONObject()) }
 
     MaterialTheme(colorScheme = darkColorScheme(
         primary = Color(0xFFD8B875), onPrimary = Color(0xFF202014),
@@ -143,7 +144,7 @@ private fun MahdyarApp(context: Context) {
                 }
             ) { padding ->
                 when (selectedTab) {
-                    MainTab.HOME -> HomeDashboard(padding, serverStatus, branches,
+                    MainTab.HOME -> HomeDashboard(padding, serverStatus, branches, dashboardData,
                         onOpenBranches = { selectedTab = MainTab.BRANCHES },
                         onOpenOperations = { selectedTab = MainTab.OPERATIONS },
                         onCheckConnection = {
@@ -222,7 +223,23 @@ private fun MahdyarApp(context: Context) {
                                     signedInUser = result.optJSONObject("user") ?: JSONObject()
                                     loginOpen = false
                                     serverStatus = "ورود موفق؛ اتصال برقرار است"
-                                    if (result.optBoolean("must_change_password")) changePasswordOpen = true
+                                    if (result.optBoolean("must_change_password")) {
+                                        changePasswordOpen = true
+                                    } else {
+                                        val loaded = withContext(Dispatchers.IO) {
+                                            val branchResponse = apiRequest(apiUrl, "/v1/branches", accessToken = token)
+                                            val dashboardResponse = apiRequest(apiUrl, "/v1/dashboard", accessToken = token)
+                                            Pair(branchResponse, dashboardResponse)
+                                        }
+                                        val branchArray = loaded.first.optJSONArray("branches")
+                                        if (branchArray != null) {
+                                            branches = (0 until branchArray.length()).map { index ->
+                                                val item = branchArray.getJSONObject(index)
+                                                BranchUi(item.getInt("id"), item.getString("name"), "دریافت‌شده از سرور")
+                                            }
+                                        }
+                                        dashboardData = loaded.second
+                                    }
                                     passwordDraft = ""
                                 } catch (e: Exception) {
                                     loginError = e.message ?: "ورود ناموفق بود"
@@ -275,7 +292,7 @@ private fun MahdyarApp(context: Context) {
 }
 
 @Composable
-private fun HomeDashboard(padding: PaddingValues, serverStatus: String, branches: List<BranchUi>,
+private fun HomeDashboard(padding: PaddingValues, serverStatus: String, branches: List<BranchUi>, dashboard: JSONObject,
     onOpenBranches: () -> Unit, onOpenOperations: () -> Unit, onCheckConnection: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize().padding(padding),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 24.dp),
@@ -309,14 +326,14 @@ private fun HomeDashboard(padding: PaddingValues, serverStatus: String, branches
         item { Text("خلاصه عملکرد", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                MetricCard("تعداد شعب", "۹", "شعبه تعریف‌شده", Modifier.weight(1f))
-                MetricCard("فروش امروز", "—", "پس از اتصال داده‌ها", Modifier.weight(1f))
+                MetricCard("تعداد شعب", dashboard.optInt("branch_count", branches.size).toString(), "شعب مجاز حساب شما", Modifier.weight(1f))
+                MetricCard("فروش امروز", dashboard.optLong("sales_today_toman", 0L).toString(), "تومان؛ داده سرور", Modifier.weight(1f))
             }
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                MetricCard("موجودی صندوق", "—", "مجموع ۹ شعبه", Modifier.weight(1f))
-                MetricCard("هزینه امروز", "—", "ثبت و گزارش هزینه", Modifier.weight(1f))
+                MetricCard("موجودی صندوق", dashboard.optLong("cash_balance_toman", 0L).toString(), "تومان؛ مانده نقدی ثبت‌شده", Modifier.weight(1f))
+                MetricCard("هزینه امروز", dashboard.optLong("expenses_today_toman", 0L).toString(), "تومان؛ داده سرور", Modifier.weight(1f))
             }
         }
         item {
@@ -369,7 +386,7 @@ private fun BranchCard(branch: BranchUi) {
                 Text(branch.subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
             Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant) {
-                Text("در انتظار اتصال", modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                Text(branch.subtitle, modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
             }
         }
