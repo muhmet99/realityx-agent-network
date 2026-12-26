@@ -1161,8 +1161,8 @@ private fun AttendancePanel(apiUrl: String, token: String, branchText: String, r
                         }
                     }
                 }, modifier = Modifier.fillMaxWidth()) { Text("دریافت مختصات فعلی شعبه با GPS") }
-                Button(enabled = !busy && branch != null && latitude.toDoubleOrNull() in -90.0..90.0 &&
-                    longitude.toDoubleOrNull() in -180.0..180.0 && (radius.toIntOrNull() ?: 0) in 30..1000,
+                Button(enabled = !busy && branch != null && (latitude.toDoubleOrNull() ?: 999.0) in -90.0..90.0 &&
+                    (longitude.toDoubleOrNull() ?: 999.0) in -180.0..180.0 && (radius.toIntOrNull() ?: 0) in 30..1000,
                     onClick = {
                         scope.launch {
                             busy = true
