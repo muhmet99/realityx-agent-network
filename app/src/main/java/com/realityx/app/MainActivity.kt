@@ -301,6 +301,7 @@ private fun VoiceAssistantScreen(
 }
 
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MahdyarApp(context: Context) {
     val prefs = remember { context.getSharedPreferences("mahdyar", Context.MODE_PRIVATE) }
