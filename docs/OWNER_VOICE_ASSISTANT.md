@@ -39,25 +39,31 @@ Create an OpenAI project webhook subscribed to `live.transport.incoming` and poi
 7. Implement one audited voice tool at a time, with explicit spoken confirmation for sensitive actions.
 
 
-## Iran-specific number procurement decision (2026-12-26)
-The requested deployment target is an Iranian dedicated number (+98), unless the owner later changes the country. Do not buy an international DID merely because its provider can terminate calls to Iran: an outbound route to Iran is not an Iranian inbound DID.
+## Number selection policy (updated 2026-12-26)
+The owner has removed the Isfahan/031 restriction and accepts **any country, city, prefix, and number length**. Select the first legitimate inbound DID/telephone number that:
+- can be dialed from the owner's ordinary mobile/landline dialer and carrier;
+- delivers inbound calls to a SIP endpoint or a provider-supported secure SBC bridge;
+- preserves the original caller number in E.164 format;
+- supports the media/signaling requirements needed for the OpenAI Live SIP connection, directly or through a controlled SBC.
 
-### Provider screening result
-- DIDWW publishes an Iran country page and documents a technically compatible OpenAI inbound SIP integration (TLS signaling, SRTP SDES, and OpenAI webhook handling). However, its Iran page currently marks **Local SIP Trunking as Not available** and lists International A-Z termination as available. Therefore DIDWW is **not approved as the source of a new Iranian +98 inbound number** on the evidence currently published. Re-check directly with sales before reconsidering it.
-- A practical Iran-first route is to obtain a new inbound +98 DID/SIP trunk from a locally licensed operator/provider, then terminate that trunk on a hardened cloud SBC (for example, Asterisk/FreeSWITCH) and have the SBC originate the secured TLS/SRTP SIP leg to OpenAI. This bridge is conditional: the carrier must allow delivery to the SBC and preserve the caller number; the SBC must negotiate TLS and SRTP with OpenAI. No Iranian carrier has yet been confirmed to meet these requirements end-to-end.
+The destination DID is a provider-side routing setting; it is not hardcoded in the Android app or the owner allowlist. VOICE_OWNER_ALLOWLIST is the owner's calling number(s), not the number being dialed. Never confuse the two.
 
-### Questions to send every Iranian provider before payment
-1. Can you issue a new inbound +98 number (state city/area code and whether it is fixed, national, or toll-free) in the customer's legal name?
-2. Can calls to that number be delivered to a customer-controlled public SIP SBC by static IP allowlisting or authenticated SIP?
-3. Is the caller's original number delivered in E.164 format in the SIP From/P-Asserted-Identity headers, without rewriting it to the trunk number?
-4. Are G.711 A-law/µ-law and telephone-event DTMF supported? What are the concurrent-channel limits and inbound per-minute/monthly charges?
-5. Can the provider supply SIP over TLS and SRTP directly? If not, will it deliver to our SBC over its supported private/IP interconnect so the SBC can secure the onward OpenAI leg?
-6. Are there geographic, registration, legal-entity, or in-person network requirements? What documents, activation time, monthly minimum, setup fee, and cancellation terms apply?
+### Candidate provider screening (not yet purchased or approved)
+- **PBX.IM** advertises Iranian DID/SIP trunk service, self-service routing, and TLS/SRTP, with claims of numbers in Tehran, Isfahan and Mashhad. This is a promising lead only: obtain written confirmation of an actual allocatable DID, inbound SIP delivery method, number reachability from the owner's carrier, caller-ID preservation, and cloud SBC/OpenAI interoperability before paying. Public product page: https://www.pbx.im/services/sip-trunking-provider/ir
+- **Hottelecom** advertises +98 virtual numbers, a SIP account after number connection, and forwarding inbound calls to SIP; its page mentions two incoming channels by default. This is another lead, not a verified end-to-end integration. Confirm current number inventory, legal/registration requirements, SIP transport/media security, and dialability from the owner's carrier. Public product page: https://hottelecom.biz/virtual-number-of-iran.html
+- **Hivoox** advertises Iran SIP lines/trunks and compatible DID numbers purchased through its own service. Verify that a specific inbound DID can be purchased and that the number is reachable from the owner's carrier; its published trunk details alone do not prove compatibility with OpenAI SIP. Public product pages: https://hivoox.com/shop/voip-line-iran-sip-account and https://hivoox.com/shop/trunk-sip-iran-voip-1002
+- **Plivo** currently lists Iran outbound PSTN calling but no inbound number types for Iran; it is not a source for an Iranian inbound DID based on its published coverage. Source: https://www.plivo.com/sip-trunking/coverage/ir/
+
+### Required questions before purchase
+1. What exact number will be assigned, in what country, and can the owner's current mobile carrier dial it?
+2. Can inbound PSTN calls be delivered to a customer-controlled SIP endpoint or cloud SBC?
+3. Is the original caller number preserved in E.164 in SIP From/P-Asserted-Identity?
+4. Are SIP TLS and SRTP supported end-to-end, or can a controlled SBC securely bridge the provider to OpenAI?
+5. Are DTMF, G.711 A-law/µ-law, concurrent channels, and inbound pricing documented?
+6. What identity documents, registration rules, setup fees, monthly fees, and cancellation terms apply?
 
 ### Go/no-go rule
-Do not pay until the provider confirms in writing: (a) a new inbound Iranian number is actually allocatable, (b) inbound SIP delivery is permitted, (c) caller ID is preserved, and (d) either direct TLS/SRTP to OpenAI or a workable SBC interconnect is supported. Ask for a short test DID or a reversible trial where possible. Do not send SIP passwords or API secrets in chat; enter them only in the relevant provider portal and the backend host's Secret Manager.
-
-
+Do not pay until the provider confirms in writing that the exact DID is allocated, reachable from the owner's phone carrier, and supports inbound SIP routing. Prefer a reversible trial/test DID. The first successful call must be tested from the owner's ordinary phone dialer. Never place SIP passwords or API secrets in Git or chat; enter them only in the provider portal and backend Secret Manager.
 ## Verified provider findings (checked 2026-12-26)
 - Iran-first candidate: Telecommunication Company of Iran (TCI) Tel-X / SIP trunk. TCI's regional official channel describes an 8-digit SIP-based Tel-X number supporting multiple simultaneous inbound/outbound calls; it lists connection to the TCI network and suitable telephone equipment as prerequisites, with sales through regional commercial offices and 2010. This establishes that a domestic SIP service exists, but does not establish TLS/SRTP, public-cloud reachability, caller-ID header behavior, or eligibility for this specific customer. Treat it as the first provider to qualify, not as already compatible. Source: https://t.me/s/mazandarantelecomp (Tel-X post).
 - DIDWW's Iran page explicitly shows Local SIP Trunking as **Not available** and International A-Z termination as **Available**. The latter is call termination, not proof of an inbound +98 DID. Source: https://www.didww.com/voice/global-sip-trunking/Iran.
