@@ -22,7 +22,7 @@ from fastapi import APIRouter, HTTPException, Request
 from sqlalchemy import DateTime, String
 from sqlalchemy.orm import Mapped, mapped_column
 
-from auth import Base, SessionLocal
+from auth import Base, SessionLocal, pwd_context
 
 router = APIRouter(tags=["owner voice"])
 logger = logging.getLogger(__name__)
@@ -39,12 +39,18 @@ class VoiceCallAudit(Base):
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )
 
-async def _monitor_live_session(session_id: str, event_id: str, api_key: str) -> None:
-    """Attach the backend to the accepted call and observe lifecycle events.
+def _valid_owner_pin(pin: str, pin_hash: str) -> bool:
+    if not pin_hash or not re.fullmatch(r"[0-9]{6,12}", pin):
+        return False
+    try:
+        return pwd_context.verify(pin, pin_hash)
+    except (ValueError, TypeError):
+        return False
 
-    Business tools are intentionally not registered yet. This sideband keeps
-    credentials server-side and does not persist audio or transcript content.
-    """
+
+async def _monitor_live_session(session_id: str, event_id: str, api_key: str) -> None:
+    """Attach to the call and require a keypad PIN before owner-only access."""
+
     uri = f"wss://api.openai.com/v1/live/sessions/{session_id}/attach"
     try:
         async with websockets.connect(
@@ -55,7 +61,19 @@ async def _monitor_live_session(session_id: str, event_id: str, api_key: str) ->
             close_timeout=5,
             max_size=2 * 1024 * 1024,
         ) as socket:
-            async for raw_message in socket:
+            pin_hash = os.getenv("VOICE_OWNER_PIN_HASH", "")
+            pin_buffer = ""
+            attempts = 0
+            authenticated = False
+            deadline = time.monotonic() + 60
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                try:
+                    raw_message = await asyncio.wait_for(socket.recv(), timeout=remaining)
+                except asyncio.TimeoutError:
+                    break
                 try:
                     event = json.loads(raw_message)
                 except (TypeError, ValueError):
@@ -69,8 +87,49 @@ async def _monitor_live_session(session_id: str, event_id: str, api_key: str) ->
                             row.status = "closed"
                             db.commit()
                     return
+                if event_type == "transport.dtmf.received" and not authenticated:
+                    key = event.get("event")
+                    if key == "*":
+                        pin_buffer = ""
+                    elif key == "#":
+                        if _valid_owner_pin(pin_buffer, pin_hash):
+                            authenticated = True
+                            with SessionLocal() as db:
+                                row = db.get(VoiceCallAudit, event_id)
+                                if row:
+                                    row.status = "authenticated"
+                                    db.commit()
+                            await socket.send(json.dumps({
+                                "type": "session.update",
+                                "session": {"instructions":
+                                    "هویت مدیر اصلی با PIN صفحه‌کلید تأیید شد. "
+                                    "ابزارهای داده و عملیات مدیریتی هنوز فعال نیستند؛ "
+                                    "اطلاعات شعب را حدس نزن و هیچ تغییری اجرا نکن."}
+                            }))
+                        else:
+                            attempts += 1
+                            pin_buffer = ""
+                            if attempts >= 3:
+                                break
+                    elif isinstance(key, str) and len(key) == 1 and key.isdigit():
+                        if len(pin_buffer) < 12:
+                            pin_buffer += key
                 if event_type == "error":
                     logger.warning("Live sideband reported an error for call %s", event_id)
+            if not authenticated:
+                try:
+                    async with httpx.AsyncClient(timeout=10.0) as client:
+                        await client.post(
+                            f"https://api.openai.com/v1/live/sessions/{session_id}/hangup",
+                            headers={"Authorization": f"Bearer {api_key}"},
+                        )
+                except httpx.HTTPError:
+                    logger.exception("Could not hang up unauthenticated call %s", event_id)
+                with SessionLocal() as db:
+                    row = db.get(VoiceCallAudit, event_id)
+                    if row:
+                        row.status = "pin_failed"
+                        db.commit()
     except asyncio.CancelledError:
         raise
     except Exception:
@@ -164,16 +223,27 @@ async def incoming_owner_voice_call(request: Request):
             ))
         db.commit()
 
+    if not os.getenv("VOICE_OWNER_PIN_HASH", ""):
+        with SessionLocal() as db:
+            row = db.get(VoiceCallAudit, event_id)
+            if row:
+                row.status = "pin_not_configured"
+                db.commit()
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            await client.post(
+                f"https://api.openai.com/v1/live/sessions/{session_id}/reject",
+                json={"status_code": 503},
+                headers={"Authorization": f"Bearer {api_key}"},
+            )
+        return {"status": "pin_not_configured"}
+
     instructions = (
-        "تو دستیار صوتی فارسی و اختصاصی مدیر اصلی سامانه مهدیار هستی. "
-        "فقط با مدیر اصلی صحبت می‌کنی؛ کارکنان مجاز به استفاده از این درگاه نیستند. "
-        "با فارسی روان، محترمانه و کوتاه پاسخ بده. "
-        "در این مرحله فقط گفت‌وگوی عمومی و راهنمایی انجام بده. "
-        "به هیچ داده شعب، فروش، موجودی، اطلاعات کارکنان یا داده مالی دسترسی نداری؛ "
-        "هرگز این اطلاعات را حدس نزن یا وانمود نکن که آن‌ها را خوانده‌ای. "
-        "هیچ عملیات مدیریتی، ارسال ابلاغیه، تغییر مالی، حذف یا تغییری را اجرا نکن. "
-        "برای این عملیات توضیح بده که اتصال ابزارهای امن مدیریتی و تأیید هویت صوتی "
-        "هنوز در حال راه‌اندازی است. در آغاز تماس بگو: سلام، دستیار تلفنی مهدیار هستم."
+        "تو دستیار صوتی فارسی مهدیار هستی. با فارسی روان و کوتاه پاسخ بده. "
+        "قبل از هر دسترسی اختصاصی، از تماس‌گیرنده بخواه PIN شش تا دوازده رقمی را "
+        "با صفحه‌کلید تلفن وارد کند و سپس # بزند؛ PIN را شفاهی نپرس. "
+        "تا زمان تأیید سرور فقط راهنمایی عمومی ارائه کن. "
+        "به داده شعب و اطلاعات مالی دسترسی نداری و هیچ تغییری اجرا نکن. "
+        "در آغاز تماس بگو: سلام، دستیار تلفنی مهدیار هستم. برای احراز هویت PIN را وارد کنید و سپس مربع را بزنید."
     )
     accepted = False
     try:
