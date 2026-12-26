@@ -320,3 +320,52 @@ def acknowledge_announcement(announcement_id: int,
         db.add(AnnouncementAck(announcement_id=row.id, user_id=user.id))
         db.commit()
     return {"id": row.id, "acknowledged": True}
+
+
+@router.get("/announcements/{announcement_id}/status")
+def announcement_delivery_status(announcement_id: int,
+                                 user: User = Depends(current_user),
+                                 db: Session = Depends(get_db)):
+    """Owner-only delivery and acknowledgement audit for an announcement."""
+    if user.role != "owner":
+        raise HTTPException(status_code=403, detail="گزارش دریافت و تأیید ابلاغیه فقط برای مدیر اصلی مجاز است.")
+    announcement = db.get(Announcement, announcement_id)
+    if announcement is None:
+        raise HTTPException(status_code=404, detail="ابلاغیه پیدا نشد.")
+
+    direct_recipients = db.scalars(select(AnnouncementRecipient.user_id).where(
+        AnnouncementRecipient.announcement_id == announcement.id)).all()
+    if direct_recipients:
+        recipients = db.scalars(select(User).where(
+            User.id.in_(direct_recipients), User.is_active.is_(True)).order_by(User.username)).all()
+    else:
+        recipients = db.scalars(select(User).where(User.is_active.is_(True),
+            User.role != "owner").order_by(User.username)).all()
+        if announcement.branch_id is not None:
+            recipients = [recipient for recipient in recipients
+                          if any(branch.id == announcement.branch_id for branch in recipient.branches)]
+
+    ack_rows = db.scalars(select(AnnouncementAck).where(
+        AnnouncementAck.announcement_id == announcement.id)).all()
+    acknowledgements = {row.user_id: row.acknowledged_at for row in ack_rows}
+    deliveries = []
+    for recipient in recipients:
+        branch_names = [branch.name for branch in recipient.branches]
+        deliveries.append({
+            "user_id": recipient.id,
+            "username": recipient.username,
+            "role": recipient.role,
+            "branch_names": branch_names,
+            "acknowledged": recipient.id in acknowledgements,
+            "acknowledged_at": acknowledgements[recipient.id].isoformat()
+                if recipient.id in acknowledgements else None,
+        })
+    acknowledged_count = sum(1 for item in deliveries if item["acknowledged"])
+    return {
+        "announcement_id": announcement.id,
+        "title": announcement.title,
+        "recipient_count": len(deliveries),
+        "acknowledged_count": acknowledged_count,
+        "pending_count": len(deliveries) - acknowledged_count,
+        "deliveries": deliveries,
+    }
