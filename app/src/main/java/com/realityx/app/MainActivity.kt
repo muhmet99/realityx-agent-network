@@ -573,7 +573,7 @@ private fun OperationsScreen(
     var busy by remember { mutableStateOf(false) }
     var resultMessage by remember { mutableStateOf("") }
     var inventoryMode by remember { mutableStateOf(false) }
-    var advancedModule by remember { mutableStateOf(if (role == "warehouse") "purchase" else if (role == "technician") "equipment" else "cash") }
+    var advancedModule by remember { mutableStateOf(if (role == "warehouse") "purchase" else if (role == "technician") "equipment" else if (role == "staff") "attendance" else "cash") }
     val scope = rememberCoroutineScope()
 
     fun submit(path: String, payload: JSONObject) {
@@ -618,11 +618,15 @@ private fun OperationsScreen(
                 if (role in setOf("owner", "branch_manager", "technician")) {
                     FilterChip(selected = advancedModule == "equipment", onClick = { advancedModule = "equipment" }, label = { Text("دستگاه و تعمیرات") })
                 }
+                if (role in setOf("owner", "branch_manager", "staff", "technician")) {
+                    FilterChip(selected = advancedModule == "attendance", onClick = { advancedModule = "attendance" }, label = { Text("حضور و غیاب") })
+                }
             }
             when (advancedModule) {
                 "cash" -> if (role in setOf("owner", "branch_manager", "accountant")) CashSessionPanel(apiUrl, token, branchId)
                 "purchase" -> if (role in setOf("owner", "branch_manager", "accountant", "warehouse")) PurchasingPanel(apiUrl, token, branchId)
                 "equipment" -> if (role in setOf("owner", "branch_manager", "technician")) EquipmentPanel(apiUrl, token, branchId, role)
+                "attendance" -> if (role in setOf("owner", "branch_manager", "staff", "technician")) AttendancePanel(apiUrl, token, branchId, role)
             }
         }
         if (role in setOf("owner", "branch_manager", "warehouse")) {
@@ -1050,6 +1054,149 @@ private fun EquipmentPanel(apiUrl: String, token: String, branchText: String, ro
                 Text("به‌روزرسانی دستگاه‌ها")
             }
             Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+
+@Composable
+private fun AttendancePanel(apiUrl: String, token: String, branchText: String, role: String) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val branch = branchText.normalizedDigits().toIntOrNull()
+    var eventType by remember { mutableStateOf("check_in") }
+    var pendingEvent by remember { mutableStateOf("") }
+    var latitude by remember { mutableStateOf("") }
+    var longitude by remember { mutableStateOf("") }
+    var radius by remember { mutableStateOf("150") }
+    var history by remember { mutableStateOf(org.json.JSONArray()) }
+    var message by remember { mutableStateOf("ثبت حضور و خروج با موقعیت مکانی شعبه انجام می‌شود.") }
+    var busy by remember { mutableStateOf(false) }
+
+    fun currentLocation(): android.location.Location? {
+        val manager = context.getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager
+        val candidates = listOf(
+            runCatching { manager.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER) }.getOrNull(),
+            runCatching { manager.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER) }.getOrNull(),
+            runCatching { manager.getLastKnownLocation(android.location.LocationManager.PASSIVE_PROVIDER) }.getOrNull()
+        ).filterNotNull().filter {
+            System.currentTimeMillis() - it.time <= 120_000L && it.accuracy <= 100f
+        }
+        return candidates.maxByOrNull { it.time }
+    }
+    fun refreshHistory() {
+        if (branch == null || branch !in 1..9) return
+        scope.launch {
+            try {
+                history = withContext(Dispatchers.IO) {
+                    apiRequest(apiUrl, "/v1/attendance/me?branch_id=" + branch, accessToken = token)
+                        .optJSONArray("events") ?: org.json.JSONArray()
+                }
+            } catch (e: Exception) { message = e.message ?: "دریافت سابقه حضور ناموفق بود." }
+        }
+    }
+    fun submitEvent(kind: String) {
+        if (branch == null || branch !in 1..9) { message = "شماره شعبه معتبر نیست."; return }
+        val location = currentLocation()
+        if (location == null) {
+            message = "موقعیت تازه GPS پیدا نشد؛ مکان‌یابی گوشی را روشن کنید و دوباره تلاش کنید."
+            return
+        }
+        scope.launch {
+            busy = true
+            try {
+                withContext(Dispatchers.IO) {
+                    apiRequest(apiUrl, "/v1/attendance/events", "POST", token,
+                        JSONObject().put("branch_id", branch).put("event_type", kind)
+                            .put("latitude", location.latitude).put("longitude", location.longitude)
+                            .put("accuracy_m", location.accuracy.toDouble()))
+                }
+                message = if (kind == "check_in") "ورود با موفقیت ثبت شد." else "خروج با موفقیت ثبت شد."
+                refreshHistory()
+            } catch (e: Exception) { message = e.message ?: "ثبت حضور ناموفق بود." }
+            finally { busy = false }
+        }
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted && pendingEvent.isNotBlank()) submitEvent(pendingEvent)
+        else message = "برای ثبت حضور، مجوز موقعیت مکانی لازم است."
+        pendingEvent = ""
+    }
+    fun requestOrSubmit(kind: String) {
+        if (context.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            pendingEvent = kind
+            permissionLauncher.launch(android.Manifest.permission.ACCESS_FINE_LOCATION)
+        } else submitEvent(kind)
+    }
+    LaunchedEffect(branchText, token) { refreshHistory() }
+
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("حضور و غیاب هوشمند شعبه", fontWeight = FontWeight.Bold)
+            Text("شعبه " + branchText + " • موقعیت با زمان سرور و محدوده مجاز کنترل می‌شود.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (role == "owner") {
+                Text("تنظیم محدوده جغرافیایی شعبه", fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(latitude, { latitude = it }, label = { Text("عرض جغرافیایی") },
+                    modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(longitude, { longitude = it }, label = { Text("طول جغرافیایی") },
+                    modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(radius, { radius = it.normalizedDigits().filter(Char::isDigit) },
+                    label = { Text("شعاع مجاز (متر)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedButton(onClick = {
+                    if (context.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) !=
+                        android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        permissionLauncher.launch(android.Manifest.permission.ACCESS_FINE_LOCATION)
+                        message = "مجوز موقعیت را بدهید و دوباره برای دریافت مختصات بزنید."
+                    } else {
+                        val loc = currentLocation()
+                        if (loc == null) message = "موقعیت تازه پیدا نشد؛ GPS را روشن کنید."
+                        else {
+                            latitude = loc.latitude.toString()
+                            longitude = loc.longitude.toString()
+                            message = "مختصات فعلی دریافت شد؛ پس از بررسی، محدوده را ذخیره کنید."
+                        }
+                    }
+                }, modifier = Modifier.fillMaxWidth()) { Text("دریافت مختصات فعلی شعبه با GPS") }
+                Button(enabled = !busy && branch != null && latitude.toDoubleOrNull() in -90.0..90.0 &&
+                    longitude.toDoubleOrNull() in -180.0..180.0 && (radius.toIntOrNull() ?: 0) in 30..1000,
+                    onClick = {
+                        scope.launch {
+                            busy = true
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    apiRequest(apiUrl, "/v1/attendance/geofence", "PUT", token,
+                                        JSONObject().put("branch_id", branch).put("latitude", latitude.toDouble())
+                                            .put("longitude", longitude.toDouble()).put("radius_m", radius.toInt())
+                                            .put("enabled", true))
+                                }
+                                message = "محدوده حضور شعبه ذخیره شد."
+                            } catch (e: Exception) { message = e.message ?: "ذخیره محدوده ناموفق بود." }
+                            finally { busy = false }
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("ذخیره محدوده مجاز حضور") }
+                Divider()
+            }
+            if (role in setOf("staff", "technician", "branch_manager")) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(enabled = !busy, onClick = { requestOrSubmit("check_in") },
+                        modifier = Modifier.weight(1f)) { Text("ثبت ورود") }
+                    OutlinedButton(enabled = !busy, onClick = { requestOrSubmit("check_out") },
+                        modifier = Modifier.weight(1f)) { Text("ثبت خروج") }
+                }
+            }
+            OutlinedButton(enabled = !busy, onClick = { refreshHistory() },
+                modifier = Modifier.fillMaxWidth()) { Text("دریافت سابقه حضور") }
+            Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            for (i in 0 until history.length()) {
+                val item = history.optJSONObject(i) ?: continue
+                Text((if (item.optString("event_type") == "check_in") "ورود" else "خروج") +
+                    " • " + item.optString("server_time") + " • فاصله تا مرکز: " +
+                    item.optDouble("distance_m").toInt() + " متر")
+            }
         }
     }
 }
