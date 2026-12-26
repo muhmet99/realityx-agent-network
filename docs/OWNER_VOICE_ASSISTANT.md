@@ -68,3 +68,13 @@ Contact TCI commercial support at 2010 or the relevant provincial commercial off
 
 Suggested Persian request:
 «برای سامانه پاسخ‌گوی هوشمند تلفنی سازمانی، درخواست واگذاری یک شماره اختصاصی ۸ رقمی Tel‑X به‌همراه SIP Trunk ورودی دارم. لطفاً اعلام فرمایید آیا امکان تحویل تماس‌های ورودی به IP ثابت یا SBC ابری اختصاصی وجود دارد؟ آیا SIP TLS و SRTP پشتیبانی می‌شود یا امکان ارتباط امن از طریق شبکه اختصاصی/اینترکانکت وجود دارد؟ آیا شماره واقعی تماس‌گیرنده در هدرهای SIP مانند From و P‑Asserted‑Identity حفظ می‌شود؟ پیش‌نیاز اتصال به شبکه مخابرات، مدارک، هزینه نصب و آبونمان، ظرفیت تماس هم‌زمان و زمان واگذاری چیست؟ لطفاً پاسخ فنی و پیش‌فاکتور ارائه فرمایید.»
+
+
+## Selected number geography
+The owner selected **Isfahan, Iran** as the number's city. Procurement target: a newly allocated local business number with Isfahan area code **031**, preferably an 8-digit Tel-X/SIP trunk. This is a target specification only; no number has been reserved or issued.
+
+### Isfahan commercial office lead
+Public directories list the TCI Isfahan Naghsh Jahan Telecommunications Complex at Beheshti Nejad Street, Isfahan, with the commercial/customer affairs contact **031-32242001**. Treat this as a lead to verify before visiting; directory information may change. The TCI national website is https://www.tci.ir. Ask for the regional commercial team handling Tel-X/SIP trunk business provisioning.
+
+### Exact request for Isfahan
+«برای سامانه مهدیار درخواست واگذاری یک شماره اختصاصی جدید ۸ رقمی با کد استان اصفهان ۰۳۱، از نوع Tel‑X مبتنی بر SIP Trunk دارم. لطفاً موجودی شماره‌های قابل واگذاری، شرایط مالکیت و مدارک، هزینه نصب و آبونمان، ظرفیت تماس هم‌زمان و امکان تحویل تماس ورودی به SBC ابری با IP ثابت را اعلام کنید. همچنین لطفاً پشتیبانی TLS/SRTP یا اینترکانکت امن، حفظ شماره تماس‌گیرنده در هدرهای SIP و امکان تست پیش از خرید را کتبی تأیید فرمایید.»
