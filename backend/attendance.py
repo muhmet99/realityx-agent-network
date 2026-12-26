@@ -8,7 +8,7 @@ from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, UniqueConst
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from auth import Base, User, current_user, get_db
-from business import require_branch, permitted_branch_ids
+from business import Branch, require_branch, permitted_branch_ids
 
 router = APIRouter(prefix="/v1", tags=["attendance"])
 
@@ -123,3 +123,32 @@ def my_attendance(branch_id: int | None = Query(default=None, ge=1, le=9),
     return {"events": [{"id": x.id, "branch_id": x.branch_id, "event_type": x.event_type,
                         "distance_m": x.distance_m, "server_time": x.created_at.isoformat()}
                        for x in rows]}
+
+
+@router.get("/attendance/summary")
+def attendance_summary(
+    branch_id: int | None = Query(default=None, ge=1, le=9),
+    limit: int = Query(default=200, ge=1, le=500),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    if user.role not in {"owner", "branch_manager"}:
+        raise HTTPException(status_code=403, detail="گزارش حضور کارکنان برای نقش شما مجاز نیست.")
+    allowed = permitted_branch_ids(user)
+    query = select(AttendanceEvent, User.username, Branch.name).join(
+        User, User.id == AttendanceEvent.user_id
+    ).join(Branch, Branch.id == AttendanceEvent.branch_id)
+    if branch_id is not None:
+        require_branch(user, branch_id, db)
+        query = query.where(AttendanceEvent.branch_id == branch_id)
+    elif allowed is not None:
+        query = query.where(AttendanceEvent.branch_id.in_(allowed))
+    rows = db.execute(query.order_by(
+        AttendanceEvent.created_at.desc(), AttendanceEvent.id.desc()
+    ).limit(limit)).all()
+    return {"events": [{
+        "id": event.id, "user_id": event.user_id, "username": username,
+        "branch_id": event.branch_id, "branch_name": branch_name,
+        "event_type": event.event_type, "distance_m": event.distance_m,
+        "accuracy_m": event.accuracy_m, "server_time": event.created_at.isoformat(),
+    } for event, username, branch_name in rows]}
