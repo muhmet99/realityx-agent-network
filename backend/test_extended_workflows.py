@@ -67,7 +67,7 @@ def test_financial_export_cash_reconciliation_repairs_and_attendance():
                            json={"counted_balance_toman": 615000}).status_code == 409
 
         report_params = {"start_date": datetime.now(ZoneInfo('Asia/Tehran')).date().isoformat(),
-                         "end_date": date.today().isoformat(), "branch_id": 1}
+                         "end_date": datetime.now(ZoneInfo('Asia/Tehran')).date().isoformat(), "branch_id": 1}
         report = client.get("/v1/reports/profit-loss", headers=owner_headers,
                             params=report_params)
         assert report.status_code == 200
