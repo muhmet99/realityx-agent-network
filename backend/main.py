@@ -110,12 +110,19 @@ async def chat(payload: ChatRequest, user: User = Depends(current_user), db: Ses
     # Read-only live business context for authorized finance roles. No writes or
     # mutations are exposed through the conversational endpoint.
     normalized = user_message.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
-    asks_today_sales = any(term in normalized for term in ("فروش امروز", "درآمد امروز", "میزان فروش امروز", "گزارش فروش امروز"))
-    if asks_today_sales:
+    finance_terms = ("فروش", "درآمد", "هزینه", "مالی", "دخل", "صندوق")
+    asks_today_finance = (
+        any(term in normalized for term in ("امروز", "گزارش روز", "گزارش امروز", "وضعیت امروز"))
+        and any(term in normalized for term in finance_terms)
+    ) or any(term in normalized for term in (
+        "فروش امروز", "درآمد امروز", "میزان فروش امروز", "گزارش فروش امروز",
+        "هزینه امروز", "گزارش مالی امروز", "دخل امروز", "صندوق امروز"
+    ))
+    if asks_today_finance:
         if user.role not in {"owner", "branch_manager", "accountant"}:
             raise HTTPException(status_code=403, detail="دسترسی به گزارش مالی برای نقش شما مجاز نیست.")
         import re
-        match = re.search(r"شعبه\s*(\d+)", normalized)
+        match = re.search(r"شعبه\\s*(\\d+)", normalized)
         allowed = permitted_branch_ids(user)
         if match:
             requested_branch = int(match.group(1))
@@ -128,28 +135,59 @@ async def chat(payload: ChatRequest, user: User = Depends(current_user), db: Ses
         if not branch_ids:
             raise HTTPException(status_code=403, detail="برای حساب شما شعبه‌ای تعریف نشده است.")
         start = _today_start()
+
         def total(model, *filters):
             value = db.scalar(select(func.coalesce(func.sum(model.amount_toman), 0)).where(
                 model.branch_id.in_(branch_ids), model.created_at >= start, *filters))
             return int(value or 0)
+
         sales = total(Sale)
         cash_sales = total(Sale, Sale.payment_method == "cash")
         card_sales = total(Sale, Sale.payment_method == "card")
         expenses = total(Expense)
+        cash_expenses = total(Expense, Expense.payment_method == "cash")
+        card_expenses = total(Expense, Expense.payment_method == "card")
+        deposits = total(CashMovement, CashMovement.movement_type == "deposit")
+        withdrawals = total(CashMovement, CashMovement.movement_type == "withdrawal")
         rows = []
-        for branch in db.scalars(select(Branch).where(Branch.id.in_(branch_ids)).order_by(Branch.id)).all():
-            branch_sales = db.scalar(select(func.coalesce(func.sum(Sale.amount_toman), 0)).where(
-                Sale.branch_id == branch.id, Sale.created_at >= start))
-            rows.append({"شعبه": branch.name, "فروش_امروز_تومان": int(branch_sales or 0)})
+        branches = db.scalars(select(Branch).where(Branch.id.in_(branch_ids)).order_by(Branch.id)).all()
+        for branch in branches:
+            def branch_total(model, *filters):
+                value = db.scalar(select(func.coalesce(func.sum(model.amount_toman), 0)).where(
+                    model.branch_id == branch.id, model.created_at >= start, *filters))
+                return int(value or 0)
+            branch_cash_sales = branch_total(Sale, Sale.payment_method == "cash")
+            branch_card_sales = branch_total(Sale, Sale.payment_method == "card")
+            branch_cash_expenses = branch_total(Expense, Expense.payment_method == "cash")
+            branch_deposits = branch_total(CashMovement, CashMovement.movement_type == "deposit")
+            branch_withdrawals = branch_total(CashMovement, CashMovement.movement_type == "withdrawal")
+            rows.append({
+                "شعبه": branch.name,
+                "فروش_نقدی_تومان": branch_cash_sales,
+                "فروش_کارتخوان_تومان": branch_card_sales,
+                "فروش_کل_تومان": branch_cash_sales + branch_card_sales,
+                "هزینه_نقدی_تومان": branch_cash_expenses,
+                "واریز_صندوق_تومان": branch_deposits,
+                "برداشت_صندوق_تومان": branch_withdrawals,
+            })
         context = {
             "تاریخ_کاری": datetime.now(ZoneInfo("Asia/Tehran")).date().isoformat(),
-            "تعداد_شعب_مجاز": len(branch_ids), "فروش_امروز_تومان": sales,
-            "فروش_نقدی_تومان": cash_sales, "فروش_کارتخوان_تومان": card_sales,
-            "هزینه_امروز_تومان": expenses, "شعب": rows
+            "تعداد_شعب_مجاز": len(branch_ids),
+            "فروش_امروز_تومان": sales,
+            "فروش_نقدی_تومان": cash_sales,
+            "فروش_کارتخوان_تومان": card_sales,
+            "هزینه_امروز_تومان": expenses,
+            "هزینه_نقدی_تومان": cash_expenses,
+            "هزینه_کارتخوان_تومان": card_expenses,
+            "واریز_صندوق_تومان": deposits,
+            "برداشت_صندوق_تومان": withdrawals,
+            "خالص_گردش_نقدی_تومان": cash_sales - cash_expenses + deposits - withdrawals,
+            "شعب": rows
         }
         system_prompt += (
-            "\nاطلاعات زیر مستقیماً از پایگاه داده مهدیار و فقط برای شعب مجاز این کاربر خوانده شده است. "
+            "\\nاطلاعات زیر مستقیماً از پایگاه داده مهدیار و فقط برای شعب مجاز این کاربر خوانده شده است. "
             "فقط بر اساس این داده‌ها پاسخ بده؛ ارقام را حدس نزن و واحد همه مبالغ تومان است. "
+            "این دستیار در این نسخه فقط گزارش می‌خواند و اجازه ثبت، حذف یا تغییر هیچ عملیات مالی را ندارد. "
             "داده‌ها: " + json.dumps(context, ensure_ascii=False)
         )
     request_body = {"model": model, "messages": [
