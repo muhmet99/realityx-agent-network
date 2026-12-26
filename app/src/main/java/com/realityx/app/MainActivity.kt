@@ -135,7 +135,7 @@ private fun MahdyarApp(context: Context) {
                 },
                 bottomBar = {
                     NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
-                        MainTab.values().filter { signedInUser.optString("role") != "staff" || it != MainTab.REPORTS }.forEach { tab ->
+                        MainTab.values().filter { signedInUser.optString("role") in setOf("owner", "branch_manager", "accountant") || it != MainTab.REPORTS }.forEach { tab ->
                             NavigationBarItem(
                                 selected = selectedTab == tab,
                                 onClick = { selectedTab = tab },
@@ -361,7 +361,7 @@ private fun HomeDashboard(padding: PaddingValues, serverStatus: String, branches
                 }
             }
         }
-        if (role != "staff") {
+        if (role in setOf("owner", "branch_manager", "accountant")) {
             item { Text("خلاصه عملکرد", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -501,8 +501,10 @@ private fun OperationsScreen(
 
     Column(Modifier.fillMaxSize().padding(padding).padding(18.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         ScreenHeading("عملیات روزانه", "ثبت مستقیم فروش، هزینه و گردش صندوق")
-        OutlinedButton(onClick = { inventoryMode = !inventoryMode }, modifier = Modifier.fillMaxWidth()) { Text(if (inventoryMode) "بستن انبار" else "مدیریت موجودی انبار") }
-        if (inventoryMode) InventoryPanel(apiUrl, token, branches)
+        if (role in setOf("owner", "branch_manager", "warehouse", "staff")) {
+            OutlinedButton(onClick = { inventoryMode = !inventoryMode }, modifier = Modifier.fillMaxWidth()) { Text(if (inventoryMode) "بستن انبار" else "مدیریت موجودی انبار") }
+            if (inventoryMode) InventoryPanel(apiUrl, token, branches, role)
+        }
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(branchId, { branchId = it.normalizedDigits().filter(Char::isDigit) },
@@ -516,11 +518,13 @@ private fun OperationsScreen(
                     FilterChip(selected = paymentMethod == "card", onClick = { paymentMethod = "card" }, label = { Text("کارت‌خوان") })
                 }
                 Divider()
-                Text("ثبت فروش", fontWeight = FontWeight.Bold)
-                Button(enabled = !busy, onClick = {
-                    submit("/v1/sales", JSONObject().put("payment_method", paymentMethod).put("description", description.trim()))
-                }, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "در حال ثبت…" else "ثبت فروش") }
-                if (role != "staff") {
+                if (role in setOf("owner", "branch_manager", "staff")) {
+                    Text("ثبت فروش", fontWeight = FontWeight.Bold)
+                    Button(enabled = !busy, onClick = {
+                        submit("/v1/sales", JSONObject().put("payment_method", paymentMethod).put("description", description.trim()))
+                    }, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "در حال ثبت…" else "ثبت فروش") }
+                }
+                if (role in setOf("owner", "branch_manager", "accountant")) {
                     Divider()
                     Text("ثبت هزینه", fontWeight = FontWeight.Bold)
                     OutlinedTextField(category, { category = it }, modifier = Modifier.fillMaxWidth(), label = { Text("دسته هزینه") }, singleLine = true)
@@ -549,7 +553,7 @@ private fun OperationsScreen(
 
 
 @Composable
-private fun InventoryPanel(apiUrl: String, token: String, branches: List<BranchUi>) {
+private fun InventoryPanel(apiUrl: String, token: String, branches: List<BranchUi>, role: String) {
     var branch by remember { mutableStateOf(branches.firstOrNull()?.number?.toString() ?: "1") }
     var name by remember { mutableStateOf("") }
     var unit by remember { mutableStateOf("بسته") }
@@ -586,6 +590,7 @@ private fun InventoryPanel(apiUrl: String, token: String, branches: List<BranchU
                 }
             }
         }
+        if (role in setOf("owner", "branch_manager", "warehouse")) {
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("ثبت گردش کالا", fontWeight = FontWeight.Bold)
@@ -614,6 +619,7 @@ private fun InventoryPanel(apiUrl: String, token: String, branches: List<BranchU
                         }
                     }, modifier = Modifier.fillMaxWidth()) { Text("ثبت ورود / خروج") }
             }
+        }
         }
     }
 }
