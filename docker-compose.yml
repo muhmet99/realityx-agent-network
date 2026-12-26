@@ -1,0 +1,37 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: mahdyar
+      POSTGRES_USER: mahdyar
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - mahdyar_postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mahdyar -d mahdyar"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      APP_ENV: production
+      DATABASE_URL: postgresql+psycopg://mahdyar:${POSTGRES_PASSWORD}@db:5432/mahdyar
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      OWNER_USERNAME: ${OWNER_USERNAME:?Set OWNER_USERNAME in .env}
+      OWNER_PASSWORD: ${OWNER_PASSWORD:?Set OWNER_PASSWORD in .env}
+      ACCESS_TOKEN_MINUTES: "15"
+      RATE_LIMIT_PER_MINUTE: "30"
+    ports:
+      - "127.0.0.1:8000:8000"
+
+volumes:
+  mahdyar_postgres:
