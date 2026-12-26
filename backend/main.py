@@ -11,11 +11,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from auth import router as auth_router, current_user, initialize_auth, User, get_db
-from agent_hub import router as agent_hub_router, AgentRecord, seed_builtin_agents, get_enabled_agent\nfrom daily_ayah import router as daily_ayah_router
+from agent_hub import router as agent_hub_router, AgentRecord, seed_builtin_agents, get_enabled_agent
+from daily_ayah import router as daily_ayah_router
 
 app = FastAPI(title="MAHDYAR API", version="0.5.0")
 app.include_router(auth_router)
-app.include_router(agent_hub_router)\napp.include_router(daily_ayah_router)
+app.include_router(agent_hub_router)
+app.include_router(daily_ayah_router)
 
 _rate_events: dict[str, deque[float]] = defaultdict(deque)
 RATE_LIMIT = int(os.getenv("RATE_LIMIT_PER_MINUTE", "30"))
