@@ -1,6 +1,11 @@
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Literal
 from zoneinfo import ZoneInfo
+from io import BytesIO
+
+from fastapi.responses import StreamingResponse
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font, PatternFill
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -369,3 +374,66 @@ def list_transactions(branch_id: int = Query(ge=1, le=9), limit: int = Query(def
                  "description": x.description, "created_at": x.created_at.isoformat()} for x in movements])
     items.sort(key=lambda x: x["created_at"], reverse=True)
     return {"transactions": items[:limit]}
+
+
+@router.get("/reports/profit-loss.xlsx")
+def export_profit_loss_excel(
+    start_date: date = Query(),
+    end_date: date = Query(),
+    branch_id: int | None = Query(default=None, ge=1, le=9),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    report = profit_loss_report(start_date, end_date, branch_id, user, db)
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "گزارش مالی"
+    sheet.sheet_view.rightToLeft = True
+    sheet.merge_cells("A1:E1")
+    sheet["A1"] = "گزارش مالی مهدیار"
+    sheet["A1"].font = Font(name="Arial", size=16, bold=True, color="FFFFFF")
+    sheet["A1"].fill = PatternFill("solid", fgColor="17283F")
+    sheet["A1"].alignment = Alignment(horizontal="center", vertical="center")
+    sheet.row_dimensions[1].height = 30
+    sheet.merge_cells("A2:E2")
+    sheet["A2"] = f"بازه گزارش: {start_date.isoformat()} تا {end_date.isoformat()}"
+    sheet["A2"].alignment = Alignment(horizontal="right")
+    sheet.append(["شعبه", "مجموع فروش (تومان)", "مجموع هزینه (تومان)", "نتیجه خالص (تومان)", "وضعیت"])
+    for cell in sheet[3]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="31516F")
+        cell.alignment = Alignment(horizontal="center")
+    for row in report["branches"]:
+        net = row["net_result_toman"]
+        sheet.append([row["branch_name"], row["sales_toman"], row["expenses_toman"],
+                      net, "سود" if net >= 0 else "زیان"])
+    total_row = sheet.max_row + 1
+    sheet.append(["جمع کل", report["sales_toman"], report["expenses_toman"],
+                  report["net_result_toman"], ""])
+    for cell in sheet[total_row]:
+        cell.font = Font(bold=True)
+        cell.fill = PatternFill("solid", fgColor="E8EEF4")
+    for row in sheet.iter_rows(min_row=4, min_col=2, max_col=4):
+        for cell in row:
+            cell.number_format = '#,##0'
+            cell.alignment = Alignment(horizontal="center")
+    for column, width in {"A": 28, "B": 24, "C": 24, "D": 24, "E": 14}.items():
+        sheet.column_dimensions[column].width = width
+    sheet.freeze_panes = "A4"
+    sheet.auto_filter.ref = f"A3:E{max(3, total_row - 1)}"
+    sheet.sheet_properties.pageSetUpPr.fitToPage = True
+    sheet.page_setup.orientation = "landscape"
+    sheet.page_setup.paperSize = sheet.PAPERSIZE_A4
+    sheet.page_setup.fitToWidth = 1
+    sheet.page_setup.fitToHeight = 0
+    sheet.print_title_rows = "1:3"
+    sheet.sheet_properties.pageSetUpPr.autoPageBreaks = False
+    output = BytesIO()
+    workbook.save(output)
+    output.seek(0)
+    filename = f"mahdyar-financial-{start_date.isoformat()}-{end_date.isoformat()}.xlsx"
+    return StreamingResponse(
+        output,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
