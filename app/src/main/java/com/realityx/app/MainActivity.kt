@@ -1,5 +1,6 @@
 package com.realityx.app
 
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -12,23 +13,82 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 
+private data class Agent(val id: String, val name: String)
 private data class ChatMessage(val text: String, val fromUser: Boolean)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { RealityXApp() }
+        setContent { RealityXApp(this) }
+    }
+}
+
+private fun requestJson(baseUrl: String, path: String, body: JSONObject? = null): JSONObject {
+    val endpoint = URL(baseUrl.trimEnd('/') + path)
+    val connection = (endpoint.openConnection() as HttpURLConnection).apply {
+        requestMethod = if (body == null) "GET" else "POST"
+        connectTimeout = 12_000
+        readTimeout = 50_000
+        setRequestProperty("Accept", "application/json")
+        if (body != null) {
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        }
+    }
+    try {
+        if (body != null) connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+        val code = connection.responseCode
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val response = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+        if (code !in 200..299) {
+            val detail = runCatching { JSONObject(response).optString("detail") }.getOrNull()
+            throw IllegalStateException(detail?.takeIf { it.isNotBlank() } ?: "خطای سرور ($code)")
+        }
+        return JSONObject(response)
+    } finally {
+        connection.disconnect()
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RealityXApp() {
+private fun RealityXApp(context: Context) {
+    val preferences = remember { context.getSharedPreferences("realityx", Context.MODE_PRIVATE) }
+    var apiUrl by remember { mutableStateOf(preferences.getString("api_url", "") ?: "") }
+    var urlDraft by remember { mutableStateOf(apiUrl) }
+    var showSettings by remember { mutableStateOf(apiUrl.isBlank()) }
     var input by remember { mutableStateOf("") }
-    var selectedAgent by remember { mutableStateOf("دستیار عمومی") }
-    val agents = listOf("دستیار عمومی", "پژوهشگر", "برنامه‌نویس")
-    val messages = remember { mutableStateListOf(ChatMessage("سلام! من REALITYX هستم. چطور می‌توانم کمک کنم؟", false)) }
+    var selectedAgent by remember { mutableStateOf("general") }
+    var agents by remember { mutableStateOf(listOf(Agent("general", "دستیار عمومی"), Agent("researcher", "پژوهشگر"), Agent("coder", "برنامه‌نویس"))) }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("آدرس سرور را در تنظیمات وارد کنید") }
+    val scope = rememberCoroutineScope()
+    val messages = remember { mutableStateListOf(ChatMessage("سلام! من REALITYX هستم. برای شروع، آدرس سرور را در تنظیمات ثبت کن.", false)) }
+
+    LaunchedEffect(apiUrl) {
+        if (apiUrl.startsWith("https://")) {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val response = requestJson(apiUrl, "/v1/agents")
+                    val array = response.optJSONArray("agents") ?: JSONArray()
+                    val loaded = (0 until array.length()).mapNotNull { i ->
+                        val item = array.optJSONObject(i) ?: return@mapNotNull null
+                        Agent(item.optString("id"), item.optString("name"))
+                    }
+                    if (loaded.isNotEmpty()) agents = loaded
+                }
+            }.onSuccess { status = "اتصال به سرور برقرار شد" }
+                .onFailure { status = "اتصال برقرار نشد: ${it.message ?: "خطای نامشخص"}" }
+        }
+    }
 
     MaterialTheme(colorScheme = darkColorScheme()) {
         Scaffold(
@@ -37,8 +97,11 @@ private fun RealityXApp() {
                     title = {
                         Column {
                             Text("REALITYX")
-                            Text("دستیار هوشمند چندعاملی", style = MaterialTheme.typography.labelSmall)
+                            Text(status, style = MaterialTheme.typography.labelSmall)
                         }
+                    },
+                    actions = {
+                        TextButton(onClick = { urlDraft = apiUrl; showSettings = true }) { Text("تنظیمات") }
                     }
                 )
             },
@@ -53,17 +116,34 @@ private fun RealityXApp() {
                             onValueChange = { input = it },
                             modifier = Modifier.weight(1f),
                             placeholder = { Text("پیامت را بنویس…") },
-                            maxLines = 4
+                            maxLines = 4,
+                            enabled = !busy
                         )
                         Spacer(Modifier.width(8.dp))
-                        Button(onClick = {
-                            val text = input.trim()
-                            if (text.isNotEmpty()) {
-                                messages.add(ChatMessage(text, true))
-                                messages.add(ChatMessage("پیام ثبت شد. اتصال به سرور هوش مصنوعی در مرحله بعد فعال می‌شود.", false))
-                                input = ""
+                        Button(enabled = !busy && input.isNotBlank(), onClick = {
+                            val message = input.trim()
+                            input = ""
+                            messages.add(ChatMessage(message, true))
+                            busy = true
+                            scope.launch {
+                                try {
+                                    val response = withContext(Dispatchers.IO) {
+                                        requestJson(
+                                            apiUrl,
+                                            "/v1/chat",
+                                            JSONObject().put("message", message).put("agent_id", selectedAgent).put("language", "fa")
+                                        )
+                                    }
+                                    messages.add(ChatMessage(response.optString("reply", "پاسخ خالی از سرور دریافت شد."), false))
+                                    status = "پاسخ از سرور دریافت شد"
+                                } catch (error: Exception) {
+                                    messages.add(ChatMessage("خطا در ارتباط: ${error.message ?: "سرور در دسترس نیست"}", false))
+                                    status = "خطای ارتباط با سرور"
+                                } finally {
+                                    busy = false
+                                }
                             }
-                        }) { Text("ارسال") }
+                        }) { Text(if (busy) "..." else "ارسال") }
                     }
                 }
             }
@@ -74,7 +154,7 @@ private fun RealityXApp() {
                 var expanded by remember { mutableStateOf(false) }
                 ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = !expanded }) {
                     OutlinedTextField(
-                        value = selectedAgent,
+                        value = agents.firstOrNull { it.id == selectedAgent }?.name ?: "دستیار عمومی",
                         onValueChange = {},
                         readOnly = true,
                         modifier = Modifier.menuAnchor().fillMaxWidth(),
@@ -82,8 +162,8 @@ private fun RealityXApp() {
                     )
                     ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                         agents.forEach { agent ->
-                            DropdownMenuItem(text = { Text(agent) }, onClick = {
-                                selectedAgent = agent
+                            DropdownMenuItem(text = { Text(agent.name) }, onClick = {
+                                selectedAgent = agent.id
                                 expanded = false
                             })
                         }
@@ -93,7 +173,7 @@ private fun RealityXApp() {
                 Text("گفتگو", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(8.dp))
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(messages) { message ->
@@ -105,13 +185,47 @@ private fun RealityXApp() {
                                 color = if (message.fromUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
                                 shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier.fillMaxWidth(0.88f)
-                            ) {
-                                Text(message.text, modifier = Modifier.padding(12.dp))
-                            }
+                            ) { Text(message.text, modifier = Modifier.padding(12.dp)) }
                         }
                     }
                 }
+                if (busy) {
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
             }
+        }
+
+        if (showSettings) {
+            AlertDialog(
+                onDismissRequest = { showSettings = false },
+                title = { Text("اتصال به سرور REALITYX") },
+                text = {
+                    Column {
+                        Text("آدرس HTTPS سرور مستقرشده را وارد کن؛ برای نمونه https://your-service.onrender.com")
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = urlDraft,
+                            onValueChange = { urlDraft = it },
+                            label = { Text("آدرس سرور") },
+                            singleLine = true
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val normalized = urlDraft.trim().trimEnd('/')
+                        if (normalized.startsWith("https://")) {
+                            apiUrl = normalized
+                            preferences.edit().putString("api_url", normalized).apply()
+                            showSettings = false
+                        } else {
+                            status = "آدرس باید با https:// شروع شود"
+                        }
+                    }) { Text("ذخیره") }
+                },
+                dismissButton = { TextButton(onClick = { showSettings = false }) { Text("بستن") } }
+            )
         }
     }
 }
