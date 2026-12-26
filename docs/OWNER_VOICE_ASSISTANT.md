@@ -50,11 +50,11 @@ Subscribe the OpenAI project webhook to `live.transport.incoming`, preserve the 
 The owner allowlist `VOICE_OWNER_ALLOWLIST` must contain the owner's calling number(s), not the Belgian destination DID. Caller ID can be spoofed, so allowlisting is only a first gate. Do not expose private business data or mutating tools until a second factor (PIN/strong verification), role authorization, explicit spoken confirmation, and audit logging are implemented.
 
 ## Go-live checklist
-1. Choose an Iranian DID or an existing SIP/PBX number with inbound routing.
-2. Confirm TLS/SRTP compatibility and the provider's terms/number ownership requirements.
-3. Deploy the backend over HTTPS and set the secrets above in the host's secret manager.
-4. Configure the OpenAI webhook and provider SIP trunk.
-5. Test from the owner's actual phone; test rejection from a non-allowlisted phone.
+1. Purchase a Belgian geographic fixed DID only after the final IRR checkout and inbound SIP/SBC route are confirmed.
+2. Confirm the provider's number requirements, caller-ID preservation, call rates, and renewal/cancellation terms.
+3. Deploy the secured SBC and backend over HTTPS; store all secrets in the host's secret manager.
+4. Configure the Telobal-to-SBC route, SBC-to-OpenAI TLS/SRTP route, and OpenAI webhook.
+5. Test a real call from the owner's actual phone and verify rejection from a non-allowlisted caller.
 6. Implement and test a second authentication factor before connecting private branch/financial data or any mutating tools.
 7. Implement one audited voice tool at a time, with explicit spoken confirmation for sensitive actions.
 
@@ -68,7 +68,7 @@ The owner has removed the Isfahan/031 restriction and accepts **any country, cit
 
 The destination DID is a provider-side routing setting; it is not hardcoded in the Android app or the owner allowlist. VOICE_OWNER_ALLOWLIST is the owner's calling number(s), not the number being dialed. Never confuse the two.
 
-### Candidate provider screening (not yet purchased or approved)
+### Selected provider and alternative screening
 - **PBX.IM** advertises Iranian DID/SIP trunk service, self-service routing, and TLS/SRTP, with claims of numbers in Tehran, Isfahan and Mashhad. This is a promising lead only: obtain written confirmation of an actual allocatable DID, inbound SIP delivery method, number reachability from the owner's carrier, caller-ID preservation, and cloud SBC/OpenAI interoperability before paying. Public product page: https://www.pbx.im/services/sip-trunking-provider/ir
 - **Hottelecom** advertises +98 virtual numbers, a SIP account after number connection, and forwarding inbound calls to SIP; its page mentions two incoming channels by default. This is another lead, not a verified end-to-end integration. Confirm current number inventory, legal/registration requirements, SIP transport/media security, and dialability from the owner's carrier. Public product page: https://hottelecom.biz/virtual-number-of-iran.html
 - **Hivoox** advertises Iran SIP lines/trunks and compatible DID numbers purchased through its own service. Verify that a specific inbound DID can be purchased and that the number is reachable from the owner's carrier; its published trunk details alone do not prove compatibility with OpenAI SIP. Public product pages: https://hivoox.com/shop/voip-line-iran-sip-account and https://hivoox.com/shop/trunk-sip-iran-voip-1002
@@ -89,11 +89,8 @@ Do not pay until the provider confirms in writing that the exact DID is allocate
 - DIDWW's Iran page explicitly shows Local SIP Trunking as **Not available** and International A-Z termination as **Available**. The latter is call termination, not proof of an inbound +98 DID. Source: https://www.didww.com/voice/global-sip-trunking/Iran.
 - didlogic documents TLS on port 5061 and SRTP for inbound calls subject to confirmation with support, but its public page does not confirm Iranian inbound DID inventory. Do not treat it as an approved +98 number source until written confirmation. Source: https://didlogic.com/faq/.
 
-### First procurement action
-Contact TCI commercial support at 2010 or the relevant provincial commercial office and request a new Tel-X 8-digit number plus SIP trunk. Ask them to answer the provider-screening questions above in writing, especially whether the trunk can be delivered to a customer-controlled cloud SBC over an agreed secure/private interconnect, and whether caller ID is preserved. If the TCI network access prerequisite means the service is only reachable inside its private network, ask for the supported enterprise interconnect option; do not assume a public Internet SIP endpoint exists.
-
-Suggested Persian request:
-«برای سامانه پاسخ‌گوی هوشمند تلفنی سازمانی، درخواست واگذاری یک شماره اختصاصی ۸ رقمی Tel‑X به‌همراه SIP Trunk ورودی دارم. لطفاً اعلام فرمایید آیا امکان تحویل تماس‌های ورودی به IP ثابت یا SBC ابری اختصاصی وجود دارد؟ آیا SIP TLS و SRTP پشتیبانی می‌شود یا امکان ارتباط امن از طریق شبکه اختصاصی/اینترکانکت وجود دارد؟ آیا شماره واقعی تماس‌گیرنده در هدرهای SIP مانند From و P‑Asserted‑Identity حفظ می‌شود؟ پیش‌نیاز اتصال به شبکه مخابرات، مدارک، هزینه نصب و آبونمان، ظرفیت تماس هم‌زمان و زمان واگذاری چیست؟ لطفاً پاسخ فنی و پیش‌فاکتور ارائه فرمایید.»
+### Current procurement action
+Open a Telobal account, select a Belgian geographic fixed DID, and verify the Iranian-toman checkout amount before paying. Request written confirmation of SIP delivery to a customer-controlled SBC and caller-ID preservation. The exact DID is not selected or reserved until the owner completes the purchase.
 
 
 ### Numberland screening (2026-12-26)
