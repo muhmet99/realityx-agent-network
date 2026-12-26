@@ -39,3 +39,14 @@ jobs:
           APP_ENV: test
           DATABASE_URL: sqlite:///./ci-test.db
         run: python -c "from main import app; assert any(route.path == '/health' for route in app.routes)"
+      - name: Run authentication integration tests
+        working-directory: backend
+        env:
+          JWT_SECRET: ci-only-test-secret-not-for-production
+          APP_ENV: test
+          DATABASE_URL: sqlite:///./ci-test.db
+          OWNER_USERNAME: ci-owner
+          OWNER_PASSWORD: CI-owner-initial-password-123!
+        run: |
+          rm -f ci-test.db
+          pytest -q
