@@ -222,20 +222,48 @@ def create_bulk_announcement(data: BulkAnnouncementInput,
     return {"created_count": len(created), "announcements": created}
 
 
+@router.post("/announcements/direct", status_code=201)
+def create_direct_announcement(data: DirectAnnouncementInput,
+                               user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if user.role != "owner":
+        raise HTTPException(status_code=403, detail="ارسال پیام مستقیم فقط برای مدیر اصلی مجاز است.")
+    recipient = db.get(User, data.user_id)
+    if recipient is None or not recipient.is_active or recipient.role == "owner":
+        raise HTTPException(status_code=404, detail="کارمند فعال پیدا نشد.")
+    row = Announcement(created_by=user.id, branch_id=None,
+                       title=data.title.strip(), body=data.body.strip())
+    try:
+        db.add(row)
+        db.flush()
+        db.add(AnnouncementRecipient(announcement_id=row.id, user_id=recipient.id))
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return {"id": row.id, "recipient_user_id": recipient.id, "created_at": row.created_at.isoformat()}
+
+
 @router.get("/announcements")
 def list_announcements(user: User = Depends(current_user), db: Session = Depends(get_db)):
     allowed = permitted_branch_ids(user)
-    query = select(Announcement).order_by(Announcement.created_at.desc())
-    if allowed is not None:
-        query = query.where((Announcement.branch_id.is_(None)) | (Announcement.branch_id.in_(allowed)))
-    rows = db.scalars(query).all()
+    rows = db.scalars(select(Announcement).order_by(Announcement.created_at.desc())).all()
     result = []
     for row in rows:
+        recipients = db.scalars(select(AnnouncementRecipient.user_id).where(
+            AnnouncementRecipient.announcement_id == row.id)).all()
+        if user.role != "owner":
+            if recipients:
+                if user.id not in recipients:
+                    continue
+            elif row.branch_id is not None and allowed is not None and row.branch_id not in allowed:
+                continue
         ack = db.scalar(select(AnnouncementAck).where(
             AnnouncementAck.announcement_id == row.id, AnnouncementAck.user_id == user.id))
-        result.append({"id": row.id, "branch_id": row.branch_id, "title": row.title,
-                       "body": row.body, "created_at": row.created_at.isoformat(),
-                       "acknowledged": ack is not None})
+        branch = db.get(Branch, row.branch_id) if row.branch_id is not None else None
+        result.append({"id": row.id, "branch_id": row.branch_id,
+                       "branch_name": branch.name if branch else ("پیام مستقیم" if recipients else "همه شعب"),
+                       "title": row.title, "body": row.body, "created_at": row.created_at.isoformat(),
+                       "direct": bool(recipients), "acknowledged": ack is not None})
     return {"announcements": result}
 
 
@@ -245,6 +273,10 @@ def acknowledge_announcement(announcement_id: int,
     row = db.get(Announcement, announcement_id)
     if row is None:
         raise HTTPException(status_code=404, detail="ابلاغیه پیدا نشد.")
+    recipients = db.scalars(select(AnnouncementRecipient.user_id).where(
+        AnnouncementRecipient.announcement_id == row.id)).all()
+    if recipients and user.id not in recipients:
+        raise HTTPException(status_code=403, detail="این پیام مستقیم برای حساب شما ارسال نشده است.")
     if row.branch_id is not None:
         require_branch(user, row.branch_id, db)
     existing = db.scalar(select(AnnouncementAck).where(
