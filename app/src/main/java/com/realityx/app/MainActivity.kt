@@ -1,6 +1,13 @@
 package com.realityx.app
 
 import android.content.Context
+import android.Manifest
+import android.content.pm.PackageManager
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import java.util.Locale
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -47,7 +54,7 @@ import java.net.URL
 import java.time.LocalDate
 
 private enum class MainTab(val title: String, val symbol: String) {
-    HOME("خانه", "⌂"), BRANCHES("شعب", "▦"), OPERATIONS("عملیات", "＋"),
+    HOME("خانه", "⌂"), VOICE("دستیار", "◖"), BRANCHES("شعب", "▦"), OPERATIONS("عملیات", "＋"),
     COMMUNICATIONS("پیام‌ها", "✉"), REPORTS("گزارش", "▤"), ACCOUNT("حساب", "◉")
 }
 private data class BranchUi(val number: Int, val title: String, val subtitle: String)
@@ -114,6 +121,186 @@ private fun apiDownload(baseUrl: String, path: String, accessToken: String): Byt
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
+
+@Composable
+private fun VoiceAssistantScreen(
+    padding: PaddingValues,
+    context: Context,
+    apiUrl: String,
+    token: String
+) {
+    val scope = rememberCoroutineScope()
+    var recognizedText by remember { mutableStateOf("") }
+    var replyText by remember { mutableStateOf("سلام! برای صحبت با دستیار مهدیار دکمه میکروفون را بزنید.") }
+    var status by remember { mutableStateOf("آماده") }
+    var listening by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var tts by remember { mutableStateOf<TextToSpeech?>(null) }
+    var speechRecognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fa-IR")
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "fa-IR")
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            }
+            try {
+                speechRecognizer?.startListening(intent)
+                status = "در حال شنیدن…"
+                listening = true
+            } catch (_: Exception) {
+                status = "شروع میکروفون ممکن نشد"
+            }
+        } else {
+            status = "برای فرمان صوتی باید اجازه میکروفون بدهید."
+        }
+    }
+
+    DisposableEffect(context) {
+        val engine = TextToSpeech(context) { result ->
+            if (result == TextToSpeech.SUCCESS) {
+                tts?.language = Locale("fa", "IR")
+            }
+        }
+        tts = engine
+        val recognizer = if (SpeechRecognizer.isRecognitionAvailable(context)) {
+            SpeechRecognizer.createSpeechRecognizer(context)
+        } else null
+        speechRecognizer = recognizer
+        recognizer?.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) { listening = true; status = "گوش می‌کنم…" }
+            override fun onBeginningOfSpeech() { listening = true }
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() { listening = false; status = "در حال پردازش گفتار…" }
+            override fun onError(error: Int) {
+                listening = false
+                status = when (error) {
+                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "صدایی تشخیص داده نشد؛ دوباره تلاش کنید."
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "مجوز میکروفون داده نشده است."
+                    else -> "تشخیص گفتار ناموفق بود؛ اتصال اینترنت و سرویس گفتار گوشی را بررسی کنید."
+                }
+            }
+            override fun onResults(results: Bundle?) {
+                listening = false
+                val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                if (spoken.isBlank()) {
+                    status = "گفتار قابل تشخیص نبود."
+                    return
+                }
+                recognizedText = spoken
+                busy = true
+                status = "در حال دریافت پاسخ از مهدیار…"
+                scope.launch {
+                    try {
+                        val response = withContext(Dispatchers.IO) {
+                            apiRequest(
+                                apiUrl, "/v1/chat", "POST", token,
+                                JSONObject().put("message", spoken).put("agent_id", "general").put("language", "fa")
+                            )
+                        }
+                        val answer = response.optString("reply").ifBlank { "پاسخی دریافت نشد." }
+                        replyText = answer
+                        status = "پاسخ آماده است"
+                        tts?.speak(answer, TextToSpeech.QUEUE_FLUSH, null, "mahdyar_voice_reply")
+                    } catch (e: Exception) {
+                        replyText = e.message ?: "ارتباط با دستیار برقرار نشد."
+                        status = "خطا در دریافت پاسخ"
+                    } finally {
+                        busy = false
+                    }
+                }
+            }
+            override fun onPartialResults(partialResults: Bundle?) {}
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        onDispose {
+            recognizer?.destroy()
+            engine.stop()
+            engine.shutdown()
+            speechRecognizer = null
+            tts = null
+        }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        Text("دستیار صوتی مهدیار", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text("فرمان را فارسی بگویید؛ پاسخ دستیار با صدای گوشی پخش می‌شود.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 2.dp
+        ) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("وضعیت: $status", color = if (listening) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold)
+                Button(
+                    onClick = {
+                        if (apiUrl.isBlank() || token.isBlank()) {
+                            status = "ابتدا وارد حساب مهدیار شوید."
+                        } else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fa-IR")
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "fa-IR")
+                                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                            }
+                            try {
+                                speechRecognizer?.startListening(intent)
+                                listening = true
+                                status = "در حال شنیدن…"
+                            } catch (_: Exception) { status = "شروع میکروفون ممکن نشد" }
+                        } else {
+                            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    },
+                    enabled = !busy && !listening && token.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth().height(58.dp),
+                    shape = RoundedCornerShape(18.dp)
+                ) {
+                    Text(if (busy) "در حال پردازش…" else if (listening) "در حال شنیدن…" else "🎙 برای صحبت ضربه بزنید")
+                }
+                OutlinedButton(
+                    onClick = { speechRecognizer?.cancel(); tts?.stop(); listening = false; status = "متوقف شد" },
+                    enabled = listening || busy,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("توقف") }
+            }
+        }
+        if (recognizedText.isNotBlank()) {
+            Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("فرمان شما", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    Text(recognizedText)
+                }
+            }
+        }
+        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("پاسخ مهدیار", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                Text(replyText)
+                TextButton(onClick = { tts?.speak(replyText, TextToSpeech.QUEUE_FLUSH, null, "mahdyar_repeat_reply") },
+                    enabled = replyText.isNotBlank()) { Text("پخش دوباره پاسخ") }
+            }
+        }
+        Text(
+            "برای استفاده از این بخش، اتصال اینترنت، ورود معتبر و سرویس تشخیص گفتار فارسی روی گوشی لازم است. در این نسخه، دستیار پاسخ‌گوست و هنوز مجوز اجرای فرمان‌های مالی یا تغییر اطلاعات را ندارد.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+
 @Composable
 private fun MahdyarApp(context: Context) {
     val prefs = remember { context.getSharedPreferences("mahdyar", Context.MODE_PRIVATE) }
@@ -220,6 +407,7 @@ private fun MahdyarApp(context: Context) {
                                 }
                             }
                         })
+                    MainTab.VOICE -> VoiceAssistantScreen(padding, context, apiUrl, token)
                     MainTab.BRANCHES -> BranchesScreen(padding, branches)
                     MainTab.COMMUNICATIONS -> CommunicationsScreen(padding, apiUrl, token, signedInUser.optString("role"), branches)
                     MainTab.OPERATIONS -> OperationsScreen(padding, apiUrl, token, branches, signedInUser.optString("role")) {
