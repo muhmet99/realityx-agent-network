@@ -795,11 +795,12 @@ private fun CommunicationsScreen(
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val isOwner = role == "owner"
-    val announcementTargets = announcementBranch.normalizedDigits()
+    val announcementTargetTokens = announcementBranch.normalizedDigits()
         .split(Regex("[,،\\s]+"))
         .filter { it.isNotBlank() }
-        .mapNotNull { it.toIntOrNull() }
-    val validAnnouncementTargets = announcementTargets.isNotEmpty() &&
+    val announcementTargets = announcementTargetTokens.mapNotNull { it.toIntOrNull() }
+    val validAnnouncementTargets = announcementTargetTokens.isNotEmpty() &&
+        announcementTargets.size == announcementTargetTokens.size &&
         announcementTargets.distinct().size == announcementTargets.size &&
         (if (announcementTargets.contains(0)) announcementTargets == listOf(0)
          else announcementTargets.all { it in 1..9 })
