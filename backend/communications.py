@@ -47,6 +47,14 @@ class Announcement(Base):
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class AnnouncementRecipient(Base):
+    __tablename__ = "announcement_recipients"
+    __table_args__ = (UniqueConstraint("announcement_id", "user_id", name="uq_announcement_recipient"),)
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    announcement_id: Mapped[int] = mapped_column(ForeignKey("announcements.id"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+
+
 class AnnouncementAck(Base):
     __tablename__ = "announcement_acks"
     __table_args__ = (UniqueConstraint("announcement_id", "user_id", name="uq_announcement_user_ack"),)
@@ -57,8 +65,14 @@ class AnnouncementAck(Base):
 
 
 class MessageInput(BaseModel):
-    branch_id: int = Field(ge=1, le=9)
+    branch_id: int | None = Field(default=None, ge=1, le=9)
     subject: str = Field(min_length=2, max_length=180)
+    body: str = Field(min_length=2, max_length=10000)
+
+
+class DirectAnnouncementInput(BaseModel):
+    user_id: str = Field(min_length=1, max_length=36)
+    title: str = Field(min_length=2, max_length=180)
     body: str = Field(min_length=2, max_length=10000)
 
 
@@ -79,8 +93,14 @@ class BulkAnnouncementInput(BaseModel):
 
 @router.post("/internal/messages", status_code=201)
 def send_message(data: MessageInput, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    require_branch(user, data.branch_id, db)
-    row = StaffMessage(sender_id=user.id, branch_id=data.branch_id,
+    assigned = [branch.id for branch in user.branches]
+    branch_id = data.branch_id
+    if branch_id is None:
+        if len(assigned) != 1:
+            raise HTTPException(status_code=422, detail="شعبه پیام را انتخاب کنید.")
+        branch_id = assigned[0]
+    require_branch(user, branch_id, db)
+    row = StaffMessage(sender_id=user.id, branch_id=branch_id,
                        subject=data.subject.strip(), body=data.body.strip())
     db.add(row)
     db.flush()
@@ -102,11 +122,17 @@ def list_messages(limit: int = Query(default=50, ge=1, le=200),
     if user.role != "owner":
         query = query.where(StaffMessage.sender_id == user.id)
     rows = db.scalars(query).all()
-    return {"messages": [{"id": x.id, "branch_id": x.branch_id, "subject": x.subject,
-                          "body": x.body, "reply": x.reply, "status": x.status,
-                          "created_at": x.created_at.isoformat(),
-                          "replied_at": x.replied_at.isoformat() if x.replied_at else None}
-                         for x in rows]}
+    result = []
+    for row in rows:
+        branch = db.get(Branch, row.branch_id)
+        sender = db.get(User, row.sender_id)
+        result.append({"id": row.id, "branch_id": row.branch_id,
+                       "branch_name": branch.name if branch else f"شعبه {row.branch_id}",
+                       "sender_username": sender.username if sender else "",
+                       "subject": row.subject, "body": row.body, "reply": row.reply,
+                       "status": row.status, "created_at": row.created_at.isoformat(),
+                       "replied_at": row.replied_at.isoformat() if row.replied_at else None})
+    return {"messages": result}
 
 
 @router.post("/internal/messages/{message_id}/reply")
