@@ -1548,6 +1548,7 @@ private fun CashSessionPanel(apiUrl: String, token: String, branchText: String) 
 private fun PurchasingPanel(apiUrl: String, token: String, branchText: String, role: String) {
     var suppliers by remember { mutableStateOf(org.json.JSONArray()) }
     var purchases by remember { mutableStateOf(org.json.JSONArray()) }
+    var duePurchases by remember { mutableStateOf(org.json.JSONArray()) }
     var supplierName by remember { mutableStateOf("") }
     var supplierPhone by remember { mutableStateOf("") }
     var selectedSupplier by remember { mutableStateOf("") }
@@ -1597,11 +1598,14 @@ private fun PurchasingPanel(apiUrl: String, token: String, branchText: String, r
             busy = true
             try {
                 val result = withContext(Dispatchers.IO) {
-                    Pair(apiRequest(apiUrl, "/v1/suppliers", accessToken = token),
-                        apiRequest(apiUrl, "/v1/purchases?branch_id=" + branch, accessToken = token))
+                    val supplierRows = apiRequest(apiUrl, "/v1/suppliers", accessToken = token)
+                    val purchaseRows = apiRequest(apiUrl, "/v1/purchases?branch_id=" + branch, accessToken = token)
+                    val dueRows = apiRequest(apiUrl, "/v1/purchases/due?branch_id=" + branch, accessToken = token)
+                    Triple(supplierRows, purchaseRows, dueRows)
                 }
                 suppliers = result.first.optJSONArray("suppliers") ?: org.json.JSONArray()
                 purchases = result.second.optJSONArray("purchases") ?: org.json.JSONArray()
+                duePurchases = result.third.optJSONArray("due_purchases") ?: org.json.JSONArray()
                 if (selectedSupplier.isBlank() && suppliers.length() > 0)
                     selectedSupplier = suppliers.optJSONObject(0)?.optString("id").orEmpty()
                 message = "فهرست خرید و تأمین‌کنندگان به‌روز شد."
@@ -1740,6 +1744,18 @@ private fun PurchasingPanel(apiUrl: String, token: String, branchText: String, r
                         finally { busy = false }
                     }
                 }, modifier = Modifier.fillMaxWidth()) { Text("ثبت سفارش خرید") }
+            if (duePurchases.length() > 0) {
+                Text("سررسیدهای پرداخت نزدیک و عقب‌افتاده", color = MaterialTheme.colorScheme.error,
+                    fontWeight = FontWeight.Bold)
+                for (i in 0 until duePurchases.length()) {
+                    val due = duePurchases.optJSONObject(i) ?: continue
+                    Text("خرید #" + due.optInt("purchase_id") + " • " + due.optString("supplier_name") +
+                        " • " + due.optString("due_date") +
+                        (if (due.optBoolean("overdue")) " • سررسید گذشته" else " • نزدیک سررسید") +
+                        " • " + due.optLong("total_toman") + " تومان")
+                }
+                Divider()
+            }
             Text("سوابق خرید شعبه", fontWeight = FontWeight.Bold)
             for (i in 0 until purchases.length()) {
                 val purchase = purchases.optJSONObject(i) ?: continue
