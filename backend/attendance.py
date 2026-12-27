@@ -534,6 +534,17 @@ def generate_payroll(data: PayrollCreateInput, user: User = Depends(current_user
     return {"payroll": _payroll_dict(row, db)}
 
 
+@router.get("/payroll/me")
+def my_payroll(branch_id: int = Query(ge=1, le=9),
+               user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_branch(user, branch_id, db)
+    rows = db.scalars(select(PayrollRecord).where(
+        PayrollRecord.user_id == user.id,
+        PayrollRecord.branch_id == branch_id
+    ).order_by(PayrollRecord.period.desc()).limit(24)).all()
+    return {"payroll": [_payroll_dict(row, db) for row in rows]}
+
+
 @router.get("/payroll")
 def list_payroll(branch_id: int = Query(ge=1, le=9), period: str | None = None,
                  user: User = Depends(current_user), db: Session = Depends(get_db)):
