@@ -1152,6 +1152,7 @@ private fun OperationsScreen(
 
 @Composable
 private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, role: String) {
+    val context = LocalContext.current
     var services by remember { mutableStateOf(org.json.JSONArray()) }
     var orders by remember { mutableStateOf(org.json.JSONArray()) }
     var selectedService by remember { mutableStateOf(-1) }
@@ -1165,6 +1166,7 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
     var payment by remember { mutableStateOf("cash") }
     var editingOrderId by remember { mutableStateOf(-1) }
     var receiptLabel by remember { mutableStateOf("") }
+    var receiptText by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("فهرست تعرفه‌ها و سفارش‌ها را دریافت کنید.") }
     var busy by remember { mutableStateOf(false) }
     val lines = remember { mutableStateListOf<JSONObject>() }
@@ -1441,6 +1443,21 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
                                 val receipt = withContext(Dispatchers.IO) {
                                     apiRequest(apiUrl, "/v1/orders/" + id + "/receipt", accessToken = token)
                                 }
+                                val orderData = receipt.optJSONObject("order") ?: JSONObject()
+                                val receiptLines = orderData.optJSONArray("lines") ?: org.json.JSONArray()
+                                val receiptBuilder = StringBuilder()
+                                receiptBuilder.append("مهدیار • رسید فروش\\n")
+                                    .append("شماره: ").append(receipt.optString("receipt_number")).append("\\n")
+                                    .append("شعبه: ").append(receipt.optString("branch_name")).append("\\n")
+                                    .append("وضعیت: ").append(receipt.optString("payment_status")).append("\\n")
+                                for (lineIndex in 0 until receiptLines.length()) {
+                                    val receiptLine = receiptLines.optJSONObject(lineIndex) ?: continue
+                                    receiptBuilder.append(receiptLine.optString("title")).append(" × ")
+                                        .append(receiptLine.optInt("quantity")).append(" = ")
+                                        .append(receiptLine.optLong("line_total_toman")).append(" تومان\\n")
+                                }
+                                receiptBuilder.append("جمع کل: ").append(orderData.optLong("total_toman")).append(" تومان")
+                                receiptText = receiptBuilder.toString()
                                 receiptLabel = "رسید ${receipt.optString("receipt_number")} • " +
                                     receipt.optString("branch_name") + " • " + receipt.optString("payment_status")
                             } catch (e: Exception) { message = e.message ?: "دریافت رسید ناموفق بود." }
@@ -1449,7 +1466,16 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
                 }
                 Divider()
             }
-            if (receiptLabel.isNotBlank()) Text(receiptLabel, fontWeight = FontWeight.SemiBold)
+            if (receiptLabel.isNotBlank()) {
+                Text(receiptLabel, fontWeight = FontWeight.SemiBold)
+                OutlinedButton(onClick = {
+                    val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(android.content.Intent.EXTRA_TEXT, receiptText)
+                    }
+                    context.startActivity(android.content.Intent.createChooser(sendIntent, "اشتراک رسید مهدیار"))
+                }, modifier = Modifier.fillMaxWidth()) { Text("اشتراک رسید") }
+            }
             OutlinedButton(enabled = !busy, onClick = { refresh() }, modifier = Modifier.fillMaxWidth()) {
                 Text("به‌روزرسانی سفارش‌ها")
             }
