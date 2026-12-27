@@ -2084,6 +2084,21 @@ private fun UserManagementPanel(apiUrl: String, token: String) {
                                             finally { busy = false }
                                         }
                                     }) { Text("قطع دسترسی", color = MaterialTheme.colorScheme.error) }
+                                } else {
+                                    TextButton(enabled = !busy, onClick = {
+                                        scope.launch {
+                                            busy = true
+                                            try {
+                                                withContext(Dispatchers.IO) {
+                                                    apiRequest(apiUrl, "/v1/auth/users/${user.optString("id")}", "PATCH", token,
+                                                        JSONObject().put("is_active", true))
+                                                }
+                                                message = "دسترسی کاربر دوباره فعال شد."
+                                                refresh()
+                                            } catch (e: Exception) { message = e.message ?: "فعال‌سازی مجدد ناموفق بود." }
+                                            finally { busy = false }
+                                        }
+                                    }) { Text("فعال‌سازی مجدد") }
                                 }
                             }
                         }
