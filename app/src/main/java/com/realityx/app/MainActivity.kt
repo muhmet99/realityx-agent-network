@@ -2315,6 +2315,18 @@ private fun EquipmentPanel(apiUrl: String, token: String, branchText: String, ro
                 }
                 val selectedRepairRow = (0 until repairs.length()).mapNotNull { repairs.optJSONObject(it) }
                     .firstOrNull { it.optString("id") == selectedRepair }
+                if (selectedRepairRow != null) {
+                    Text("هزینه خدمات: ${selectedRepairRow.optLong("cost_toman")} تومان • قطعات: " +
+                        "${selectedRepairRow.optLong("parts_cost_toman")} تومان • جمع: " +
+                        "${selectedRepairRow.optLong("total_cost_toman")} تومان",
+                        fontWeight = FontWeight.SemiBold)
+                    val usedParts = selectedRepairRow.optJSONArray("parts") ?: org.json.JSONArray()
+                    for (i in 0 until usedParts.length()) {
+                        val part = usedParts.optJSONObject(i) ?: continue
+                        Text(part.optString("item_name") + " • " + part.optInt("quantity") +
+                            " عدد • " + part.optLong("total_cost_toman") + " تومان")
+                    }
+                }
                 if (selectedRepairRow != null &&
                     selectedRepairRow.optString("status") in setOf("open", "in_progress")) {
                     Divider()
