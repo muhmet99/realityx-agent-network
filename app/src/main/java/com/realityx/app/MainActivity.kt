@@ -1077,6 +1077,8 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
     var serviceTitle by remember { mutableStateOf("") }
     var servicePrice by remember { mutableStateOf("") }
     var payment by remember { mutableStateOf("cash") }
+    var editingOrderId by remember { mutableStateOf(-1) }
+    var receiptLabel by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("فهرست تعرفه‌ها و سفارش‌ها را دریافت کنید.") }
     var busy by remember { mutableStateOf(false) }
     val lines = remember { mutableStateListOf<JSONObject>() }
@@ -1132,13 +1134,19 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
             busy = true
             try {
                 withContext(Dispatchers.IO) {
-                    apiRequest(apiUrl, "/v1/orders", "POST", token,
-                        JSONObject().put("branch_id", branch).put("description", description.trim())
-                            .put("lines", payloadLines))
+                    val payload = JSONObject().put("branch_id", branch)
+                        .put("description", description.trim()).put("lines", payloadLines)
+                    if (editingOrderId > 0) {
+                        apiRequest(apiUrl, "/v1/orders/" + editingOrderId, "PUT", token, payload)
+                    } else {
+                        apiRequest(apiUrl, "/v1/orders", "POST", token, payload)
+                    }
                 }
                 lines.clear()
                 description = ""
-                message = "سفارش با وضعیت پیش‌نویس ثبت شد."
+                val wasEditing = editingOrderId > 0
+                editingOrderId = -1
+                message = if (wasEditing) "پیش‌نویس سفارش اصلاح شد." else "سفارش با وضعیت پیش‌نویس ثبت شد."
                 refresh()
             } catch (e: Exception) { message = e.message ?: "ثبت سفارش ناموفق بود." }
             finally { busy = false }
@@ -1207,7 +1215,14 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
             OutlinedTextField(description, { description = it }, label = { Text("شرح سفارش (اختیاری)") },
                 modifier = Modifier.fillMaxWidth(), maxLines = 2)
             Button(enabled = !busy && lines.isNotEmpty(), onClick = { createOrder() },
-                modifier = Modifier.fillMaxWidth()) { Text("ثبت سفارش پیش‌نویس") }
+                modifier = Modifier.fillMaxWidth()) {
+                Text(if (editingOrderId > 0) "ذخیره اصلاحات سفارش" else "ثبت سفارش پیش‌نویس")
+            }
+            if (editingOrderId > 0) {
+                OutlinedButton(enabled = !busy, onClick = {
+                    editingOrderId = -1; lines.clear(); description = ""
+                }, modifier = Modifier.fillMaxWidth()) { Text("انصراف از ویرایش") }
+            }
             if (role in setOf("owner", "branch_manager", "accountant")) {
                 Divider()
                 Text("افزودن تعرفه جدید", fontWeight = FontWeight.SemiBold)
@@ -1254,6 +1269,22 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
                         " • " + line.optLong("line_total_toman") + " تومان",
                         style = MaterialTheme.typography.bodySmall)
                 }
+                if (order.optString("status") == "draft" &&
+                    role in setOf("owner", "branch_manager", "staff")) {
+                    OutlinedButton(enabled = !busy, onClick = {
+                        lines.clear()
+                        for (j in 0 until orderLines.length()) {
+                            val line = orderLines.optJSONObject(j) ?: continue
+                            lines.add(JSONObject().put("service_id", line.optInt("service_id"))
+                                .put("title", line.optString("title"))
+                                .put("unit_price_toman", line.optLong("unit_price_toman"))
+                                .put("quantity", line.optInt("quantity")))
+                        }
+                        description = order.optString("description")
+                        editingOrderId = id
+                        message = "سفارش برای ویرایش در فرم بالا بارگذاری شد."
+                    }, modifier = Modifier.fillMaxWidth()) { Text("ویرایش پیش‌نویس") }
+                }
                 if (order.optString("status") in setOf("draft", "confirmed")) {
                     if (role in setOf("owner", "branch_manager", "accountant")) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1270,8 +1301,22 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
                     OutlinedButton(enabled = !busy, onClick = { changeOrder(id, "cancelled") },
                         modifier = Modifier.fillMaxWidth()) { Text("لغو سفارش") }
                 }
+                if (order.optString("status") == "completed") {
+                    OutlinedButton(enabled = !busy, onClick = {
+                        scope.launch {
+                            try {
+                                val receipt = withContext(Dispatchers.IO) {
+                                    apiRequest(apiUrl, "/v1/orders/" + id + "/receipt", accessToken = token)
+                                }
+                                receiptLabel = "رسید ${receipt.optString("receipt_number")} • " +
+                                    receipt.optString("branch_name") + " • " + receipt.optString("payment_status")
+                            } catch (e: Exception) { message = e.message ?: "دریافت رسید ناموفق بود." }
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("نمایش شماره رسید") }
+                }
                 Divider()
             }
+            if (receiptLabel.isNotBlank()) Text(receiptLabel, fontWeight = FontWeight.SemiBold)
             OutlinedButton(enabled = !busy, onClick = { refresh() }, modifier = Modifier.fillMaxWidth()) {
                 Text("به‌روزرسانی سفارش‌ها")
             }
