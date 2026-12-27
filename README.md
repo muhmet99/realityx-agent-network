@@ -20,7 +20,7 @@ This branch is an early scaffold, not a production-ready platform:
 - FastAPI provides the original simulation/session API and a new generic automation scenario-definition API.
 - Automation scenarios have a versioned JSON contract, immutable version history, dependency-graph validation, export and safe revalidated import.
 - High/critical-risk scenario definitions cannot disable human approval.
-- Unit tests cover dependency ordering, unknown dependencies, cycles and critical-risk approval policy.
+- Unit and HTTP-level API tests cover dependency ordering, unknown dependencies, cycles, critical-risk approval policy, persistence/version history, and safe import/export.
 - The API does not execute generic scenarios yet; n8n dispatch, prompt-to-plan generation, authentication and runtime integration remain future work.
 - The current web UI is still a starter simulation interface.
 - Two n8n workflow exports handle simulation intake and turns; they are inactive until imported and activated in a running n8n instance.
