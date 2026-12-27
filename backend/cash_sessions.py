@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 
 from auth import Base, User, current_user, get_db
 from business import Branch, Sale, Expense, CashMovement, require_branch
+from accounting import post_source_journal
 
 router = APIRouter(prefix="/v1", tags=["cash-sessions"])
 
@@ -115,6 +116,25 @@ def close_cash_session(session_id: int, data: CloseSessionInput,
     row.closed_by = user.id
     row.closed_at = datetime.now(timezone.utc)
     row.status = "closed"
+    if row.discrepancy_toman:
+        stamp = row.closed_at
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        journal_date = stamp.astimezone(__import__("zoneinfo").ZoneInfo("Asia/Tehran")).date()
+        variance = abs(row.discrepancy_toman)
+        if row.discrepancy_toman > 0:
+            lines = [
+                ("1000", "کسری/اضافه صندوق؛ وجه شمارش‌شده بیشتر است", variance, 0),
+                ("5300", "اضافه صندوق", 0, variance),
+            ]
+        else:
+            lines = [
+                ("5300", "کسری صندوق", variance, 0),
+                ("1000", "کسری صندوق؛ وجه شمارش‌شده کمتر است", 0, variance),
+            ]
+        post_source_journal(db, branch_id=row.branch_id, entry_date=journal_date,
+            description=f"تسویه اختلاف صندوق شیفت #{row.id}", created_by=user.id,
+            source_key=f"cash-session-close:{row.id}", lines=lines)
     db.commit()
     return {"id": row.id, "status": row.status, "expected_balance_toman": expected,
             "counted_balance_toman": row.counted_balance_toman,
