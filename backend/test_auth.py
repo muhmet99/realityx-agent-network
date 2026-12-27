@@ -92,6 +92,10 @@ def test_first_login_password_rotation_and_owner_session_controls(monkeypatch):
         assert client.post("/v1/cash-movements", headers=owner_headers, json={
             "branch_id": 1, "movement_type": "deposit", "amount_toman": 1000,
         }).status_code == 409
+        reopened_with_shortage = client.post("/v1/cash-sessions/open", headers=owner_headers, json={
+            "branch_id": 1, "opening_balance_toman": 135000,
+        })
+        assert reopened_with_shortage.status_code == 201
         from datetime import datetime
         from zoneinfo import ZoneInfo
         business_day = datetime.now(ZoneInfo("Asia/Tehran")).date().isoformat()
