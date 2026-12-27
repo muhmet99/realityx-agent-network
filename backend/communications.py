@@ -225,6 +225,12 @@ def upload_message_attachment(message_id: int, data: MessageAttachmentInput,
     )
     if not valid_signature:
         raise HTTPException(status_code=415, detail="محتوای فایل با نوع اعلام‌شده سازگار نیست.")
+    current_count = db.scalar(select(func.count(StaffMessageAttachment.id)).where(
+        StaffMessageAttachment.message_id == message.id)) or 0
+    current_size = db.scalar(select(func.coalesce(func.sum(StaffMessageAttachment.size_bytes), 0)).where(
+        StaffMessageAttachment.message_id == message.id)) or 0
+    if current_count >= 10 or current_size + len(content) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="هر پیام حداکثر ۱۰ پیوست و مجموعاً ۲۰ مگابایت می‌تواند داشته باشد.")
     row = StaffMessageAttachment(message_id=message.id, filename=filename,
         mime_type=data.mime_type.lower(), size_bytes=len(content),
         content=content, uploaded_by=user.id)
