@@ -333,6 +333,27 @@ def set_purchase_due_date(purchase_id: int, data: PurchaseDueDateInput,
     return {"purchase_id": purchase_id, "due_date": row.due_date.isoformat(), "note": row.note}
 
 
+@router.get("/purchases/due")
+def list_due_purchases(branch_id: int = Query(ge=1, le=9),
+                       through_date: date | None = None,
+                       user: User = Depends(current_user), db: Session = Depends(get_db)):
+    purchasing_access(user, branch_id, db)
+    cutoff = through_date or (datetime.now(ZoneInfo("Asia/Tehran")).date() + timedelta(days=30))
+    rows = db.execute(select(PurchaseDueDate, Purchase, Supplier.name).join(
+        Purchase, Purchase.id == PurchaseDueDate.purchase_id).join(
+        Supplier, Supplier.id == Purchase.supplier_id).where(
+        PurchaseDueDate.branch_id == branch_id,
+        Purchase.status == "received",
+        PurchaseDueDate.due_date <= cutoff
+    ).order_by(PurchaseDueDate.due_date, Purchase.id)).all()
+    today = datetime.now(ZoneInfo("Asia/Tehran")).date()
+    return {"branch_id": branch_id, "through_date": cutoff.isoformat(),
+        "due_purchases": [{"purchase_id": purchase.id, "supplier_id": purchase.supplier_id,
+            "supplier_name": supplier_name, "total_toman": purchase.total_toman,
+            "due_date": due.due_date.isoformat(), "overdue": due.due_date < today,
+            "note": due.note} for due, purchase, supplier_name in rows]}
+
+
 @router.get("/purchases/{purchase_id}")
 def get_purchase(purchase_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     purchase = db.get(Purchase, purchase_id)
