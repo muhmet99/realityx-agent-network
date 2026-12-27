@@ -1550,11 +1550,20 @@ private fun CashSessionPanel(apiUrl: String, token: String, branchText: String) 
                         scope.launch {
                             busy = true
                             try {
-                                withContext(Dispatchers.IO) {
+                                val opened = withContext(Dispatchers.IO) {
                                     apiRequest(apiUrl, "/v1/cash-sessions/open", "POST", token,
                                         JSONObject().put("branch_id", branch).put("opening_balance_toman", opening.toLong()))
                                 }
-                                opening = ""; message = "شیفت صندوق باز شد."; refresh()
+                                val adjustment = opened.optLong("opening_adjustment_toman")
+                                val adjustmentType = opened.optString("opening_adjustment_type")
+                                message = when (adjustmentType) {
+                                    "overage" -> "شیفت باز شد؛ مازاد افتتاحیه " + adjustment + " تومان به درآمد مازاد صندوق ثبت شد."
+                                    "shortage" -> "شیفت باز شد؛ کسری افتتاحیه " + kotlin.math.abs(adjustment) + " تومان به‌عنوان کسری صندوق ثبت شد."
+                                    "opening_capital" -> "شیفت باز شد؛ سرمایه افتتاحیه " + adjustment + " تومان ثبت شد."
+                                    "opening_shortage" -> "شیفت باز شد؛ کسری افتتاحیه " + kotlin.math.abs(adjustment) + " تومان ثبت شد."
+                                    else -> "شیفت صندوق باز شد."
+                                }
+                                opening = ""; refresh()
                             } catch (e: Exception) { message = e.message ?: "بازکردن صندوق ناموفق بود." }
                             finally { busy = false }
                         }
