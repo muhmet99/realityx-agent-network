@@ -11,6 +11,7 @@ import java.util.Locale
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.graphics.pdf.PdfDocument
 import android.text.Layout as AndroidTextLayout
 import android.text.StaticLayout
@@ -184,8 +185,18 @@ private fun LocalDate.toJalaliLabel(): String {
 }
 
 class MainActivity : ComponentActivity() {
+    @Volatile
+    var lastUserInteractionElapsed: Long = SystemClock.elapsedRealtime()
+        private set
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        lastUserInteractionElapsed = SystemClock.elapsedRealtime()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        lastUserInteractionElapsed = SystemClock.elapsedRealtime()
         setContent { MahdyarApp(this) }
     }
 }
@@ -963,6 +974,33 @@ private fun MahdyarApp(context: Context) {
     var serverStatus by remember { mutableStateOf(if (apiUrl.isBlank()) "سرور هنوز تنظیم نشده" else "برای ورود آماده است") }
     var checking by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+
+    // Lock authenticated sessions after 15 minutes without user interaction.
+    LaunchedEffect(token, apiUrl) {
+        if (token.isNotBlank()) {
+            while (true) {
+                delay(1_000)
+                val activity = context as? MainActivity ?: break
+                val inactiveFor = SystemClock.elapsedRealtime() - activity.lastUserInteractionElapsed
+                if (inactiveFor >= 15L * 60L * 1_000L) {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            apiRequest(apiUrl, "/v1/auth/logout", "POST", token, JSONObject())
+                        }
+                    } catch (_: Exception) { /* Local credentials are still cleared on timeout. */ }
+                    SecureTokenStore.clear(context)
+                    LocalSnapshotStore.clear(context)
+                    token = ""
+                    signedInUser = JSONObject()
+                    passwordDraft = ""
+                    loginOpen = apiUrl.isNotBlank()
+                    serverStatus = "به دلیل ۱۵ دقیقه عدم فعالیت، نشست قفل شد؛ دوباره وارد شوید."
+                    break
+                }
+            }
+        }
+    }
+
     var branches by remember { mutableStateOf(LocalSnapshotStore.branches(context).ifEmpty { (1..9).map { BranchUi(it, "شعبه $it", "در انتظار دریافت از سرور") } }) }
     var dashboardData by remember { mutableStateOf(LocalSnapshotStore.dashboard(context)) }
 
