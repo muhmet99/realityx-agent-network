@@ -1,4 +1,5 @@
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timezone
+from zoneinfo import ZoneInfo
 from math import asin, cos, radians, sin, sqrt
 from typing import Literal
 
@@ -154,6 +155,113 @@ def attendance_summary(
         "event_type": event.event_type, "distance_m": event.distance_m,
         "accuracy_m": event.accuracy_m, "server_time": event.created_at.isoformat(),
     } for event, username, branch_name in rows]}
+
+
+@router.get("/attendance/timesheet")
+def attendance_timesheet(
+    start_date: date = Query(),
+    end_date: date = Query(),
+    branch_id: int = Query(ge=1, le=9),
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    if user.role not in {"owner", "branch_manager", "accountant"}:
+        raise HTTPException(status_code=403, detail="گزارش کارکرد برای نقش شما مجاز نیست.")
+    require_branch(user, branch_id, db)
+    if end_date < start_date or (end_date - start_date).days > 31:
+        raise HTTPException(status_code=422, detail="بازه گزارش باید بین ۱ تا ۳۱ روز باشد.")
+    zone = ZoneInfo("Asia/Tehran")
+    start_utc = datetime.combine(start_date, time.min, tzinfo=zone).astimezone(timezone.utc)
+    end_utc = datetime.combine(end_date + __import__("datetime").timedelta(days=1),
+                               time.min, tzinfo=zone).astimezone(timezone.utc)
+    event_rows = db.execute(select(AttendanceEvent, User.username).join(
+        User, User.id == AttendanceEvent.user_id).where(
+        AttendanceEvent.branch_id == branch_id,
+        AttendanceEvent.created_at >= start_utc,
+        AttendanceEvent.created_at < end_utc
+    ).order_by(AttendanceEvent.created_at, AttendanceEvent.id)).all()
+    grouped: dict[tuple[str, date], list[tuple[AttendanceEvent, str]]] = {}
+    for event, username in event_rows:
+        local_day = event.created_at.astimezone(zone).date()
+        grouped.setdefault((event.user_id, local_day), []).append((event, username))
+    shifts = db.scalars(select(ShiftAssignment).where(
+        ShiftAssignment.branch_id == branch_id,
+        ShiftAssignment.shift_date >= start_date,
+        ShiftAssignment.shift_date <= end_date
+    ).order_by(ShiftAssignment.shift_date, ShiftAssignment.user_id)).all()
+    leave_rows = db.scalars(select(LeaveRequest).where(
+        LeaveRequest.branch_id == branch_id, LeaveRequest.status == "approved",
+        LeaveRequest.start_date <= end_date, LeaveRequest.end_date >= start_date)).all()
+    approved_leave = {(row.user_id, day) for row in leave_rows
+        for day in (start_date + __import__("datetime").timedelta(days=n)
+                    for n in range((end_date - start_date).days + 1))
+        if row.start_date <= day <= row.end_date}
+    rows = []
+    handled = set()
+    for shift in shifts:
+        key = (shift.user_id, shift.shift_date)
+        handled.add(key)
+        events = grouped.get(key, [])
+        first_in = None
+        last_out = None
+        open_at = None
+        worked = 0
+        username = db.get(User, shift.user_id).username if db.get(User, shift.user_id) else ""
+        for event, event_username in events:
+            username = event_username
+            stamp = event.created_at.astimezone(zone)
+            if event.event_type == "check_in":
+                if open_at is None:
+                    open_at = stamp
+                    if first_in is None:
+                        first_in = stamp
+            elif event.event_type == "check_out" and open_at is not None:
+                minutes = max(0, int((stamp - open_at).total_seconds() // 60))
+                worked += minutes
+                last_out = stamp
+                open_at = None
+        planned_start = datetime.combine(shift.shift_date,
+            time.fromisoformat(shift.starts_at), tzinfo=zone)
+        planned_end = datetime.combine(shift.shift_date,
+            time.fromisoformat(shift.ends_at), tzinfo=zone)
+        planned = max(0, int((planned_end - planned_start).total_seconds() // 60))
+        late = max(0, int((first_in - planned_start).total_seconds() // 60)) if first_in else 0
+        early = max(0, int((planned_end - last_out).total_seconds() // 60)) if last_out else 0
+        rows.append({"user_id": shift.user_id, "username": username,
+            "branch_id": branch_id, "date": shift.shift_date.isoformat(),
+            "scheduled_minutes": planned, "worked_minutes": worked,
+            "late_minutes": late, "early_departure_minutes": early,
+            "overtime_minutes": max(0, worked - planned),
+            "status": "approved_leave" if key in approved_leave else (
+                "incomplete" if open_at is not None else "present" if worked > 0 else "absent")})
+    for key, events in grouped.items():
+        if key in handled:
+            continue
+        user_id, day = key
+        worked = 0
+        open_at = None
+        username = ""
+        for event, username in events:
+            stamp = event.created_at.astimezone(zone)
+            if event.event_type == "check_in" and open_at is None:
+                open_at = stamp
+            elif event.event_type == "check_out" and open_at is not None:
+                worked += max(0, int((stamp - open_at).total_seconds() // 60))
+                open_at = None
+        rows.append({"user_id": user_id, "username": username,
+            "branch_id": branch_id, "date": day.isoformat(),
+            "scheduled_minutes": 0, "worked_minutes": worked,
+            "late_minutes": 0, "early_departure_minutes": 0,
+            "overtime_minutes": 0,
+            "status": "incomplete" if open_at is not None else "present" if worked else "absent"})
+    rows.sort(key=lambda row: (row["date"], row["username"]))
+    return {"branch_id": branch_id, "start_date": start_date.isoformat(),
+        "end_date": end_date.isoformat(), "rows": rows,
+        "totals": {"scheduled_minutes": sum(x["scheduled_minutes"] for x in rows),
+            "worked_minutes": sum(x["worked_minutes"] for x in rows),
+            "late_minutes": sum(x["late_minutes"] for x in rows),
+            "early_departure_minutes": sum(x["early_departure_minutes"] for x in rows),
+            "overtime_minutes": sum(x["overtime_minutes"] for x in rows)}}
 
 
 # Shift planning and leave workflow. These tables are created by the existing
