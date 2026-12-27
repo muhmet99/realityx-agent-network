@@ -2982,7 +2982,7 @@ private fun LedgerPanel(apiUrl: String, token: String, branches: List<BranchUi>)
                                             .put(JSONObject().put("account_code", debitAccountCode.trim())
                                                 .put("description", "بدهکار").put("debit_toman", amount).put("credit_toman", 0))
                                             .put(JSONObject().put("account_code", creditAccountCode.trim())
-                                                .put("description", "بستانکار").put("debit_toman", 0).put("credit_toman", amount)))
+                                                .put("description", "بستانکار").put("debit_toman", 0).put("credit_toman", amount))))
                             }
                             message = "سند شماره " + result.optInt("id") + " با توازن کامل ثبت شد. برای تازه‌سازی تراز، دوباره دریافت تراز حساب‌ها را بزنید."
                             journalDescription = ""; journalReference = ""; journalAmount = ""
