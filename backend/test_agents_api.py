@@ -79,6 +79,28 @@ class AgentRegistryTests(unittest.TestCase):
         self.assertEqual(active.json()["status"], "active")
         self.assertFalse(active.json()["execution_ready"])
 
+    def test_agent_mutations_are_audited_and_history_is_immutable(self):
+        with patch.dict(os.environ, {"REALITYX_ADMIN_TOKEN": "test-secret"}):
+            created = self.client.post("/v1/agents", json={
+                "id": "audited-helper", "name": "Audited", "role": "Testing"
+            }, headers={"X-Realityx-Admin-Token": "test-secret"})
+            self.assertEqual(created.status_code, 201, created.text)
+            activated = self.client.put("/v1/agents/audited-helper/status", json={"status": "active"},
+                headers={"X-Realityx-Admin-Token": "test-secret"})
+            self.assertEqual(activated.status_code, 200, activated.text)
+        history = self.client.get("/v1/agents/audited-helper/audit")
+        self.assertEqual(history.status_code, 200)
+        events = history.json()["items"]
+        self.assertEqual([event["event_type"] for event in events],
+            ["agent.status_changed", "agent.created"])
+        event_id = events[0]["id"]
+        with self.assertRaises(Exception):
+            with agents._connect() as db:
+                db.execute("UPDATE agent_audit_events SET actor='tampered' WHERE id=?", (event_id,))
+        with self.assertRaises(Exception):
+            with agents._connect() as db:
+                db.execute("DELETE FROM agent_audit_events WHERE id=?", (event_id,))
+
     def test_duplicate_agent_id_returns_conflict(self):
         with patch.dict(os.environ, {"REALITYX_ADMIN_TOKEN": "test-secret"}):
             payload = {"id": "custom-helper", "name": "Custom", "role": "Testing"}
