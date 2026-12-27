@@ -319,23 +319,28 @@ private fun createReceiptPdf(receipt: JSONObject): ByteArray {
         .setTextDirection(TextDirectionHeuristics.RTL)
         .setLineSpacing(6f, 1.15f)
         .build()
+    val contentHeight = height - margin * 2
+    val pageCount = maxOf(1, (layout.height + contentHeight - 1) / contentHeight)
     val document = PdfDocument()
     try {
-        val page = document.startPage(PdfDocument.PageInfo.Builder(width, height, 1).create())
-        page.canvas.drawColor(android.graphics.Color.WHITE)
-        page.canvas.save()
-        page.canvas.translate(margin.toFloat(), margin.toFloat())
-        page.canvas.clipRect(0, 0, width - margin * 2, height - margin * 2)
-        layout.draw(page.canvas)
-        page.canvas.restore()
-        val footer = TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = 10f
-            color = android.graphics.Color.DKGRAY
-            textAlign = android.graphics.Paint.Align.CENTER
+        for (pageIndex in 0 until pageCount) {
+            val page = document.startPage(PdfDocument.PageInfo.Builder(width, height, pageIndex + 1).create())
+            page.canvas.drawColor(android.graphics.Color.WHITE)
+            page.canvas.save()
+            page.canvas.translate(margin.toFloat(), margin.toFloat() - pageIndex * contentHeight)
+            page.canvas.clipRect(0, pageIndex * contentHeight, width - margin * 2,
+                (pageIndex + 1) * contentHeight)
+            layout.draw(page.canvas)
+            page.canvas.restore()
+            val footer = TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = 10f
+                color = android.graphics.Color.DKGRAY
+                textAlign = android.graphics.Paint.Align.CENTER
+            }
+            page.canvas.drawText("MAHDYAR • ${receipt.optString("receipt_number")} • ${pageIndex + 1}/$pageCount",
+                width / 2f, height - 20f, footer)
+            document.finishPage(page)
         }
-        page.canvas.drawText("MAHDYAR • ${receipt.optString("receipt_number")}",
-            width / 2f, height - 20f, footer)
-        document.finishPage(page)
         val output = java.io.ByteArrayOutputStream()
         document.writeTo(output)
         return output.toByteArray()
