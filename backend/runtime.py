@@ -183,7 +183,7 @@ def create_run(payload: RunCreate, idempotency_key: str | None = Header(default=
     if idempotency_key is not None and (not idempotency_key.strip() or len(idempotency_key) > 200):
         raise HTTPException(status_code=422, detail="Idempotency-Key must contain 1 to 200 characters")
     # Import here to avoid coupling the scenario-definition module to run storage.
-    from automation import _scenario_row
+    from automation import ScenarioSpec, _scenario_row, validate_agent_references
 
     scenario = _scenario_row(payload.scenario_id)
     if scenario["status"] != "validated":
@@ -200,6 +200,12 @@ def create_run(payload: RunCreate, idempotency_key: str | None = Header(default=
         if version is None or not version["validation_json"] or not json.loads(version["validation_json"]).get("valid"):
             raise HTTPException(status_code=409, detail="Current scenario version has not passed graph validation")
         spec = json.loads(version["spec_json"])
+        agent_errors = validate_agent_references(ScenarioSpec.model_validate(spec))
+        if agent_errors:
+            raise HTTPException(status_code=409, detail={
+                "message": "One or more assigned agents are no longer active",
+                "errors": agent_errors,
+            })
         targets = _approval_targets(spec)
         run_id = str(uuid.uuid4())
         now = _now()
