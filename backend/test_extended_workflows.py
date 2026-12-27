@@ -168,6 +168,14 @@ def test_financial_export_cash_reconciliation_repairs_and_attendance():
         })
         assert staff_order.status_code == 201
         assert staff_order.json()["total_toman"] == 4000
+        assert client.put("/v1/orders/" + str(staff_order.json()["id"]), headers=staff_headers, json={
+            "lines": [{"service_id": service_id, "quantity": 2, "unit_price_toman": 0}],
+            "description": "تلاش برای تغییر تعرفه",
+        }).status_code == 403
+        assert client.put("/v1/orders/" + str(staff_order.json()["id"]), headers=staff_headers, json={
+            "lines": [{"service_id": service_id, "quantity": 3}],
+            "description": "تغییر تعداد مجاز",
+        }).status_code == 200
 
         event = {"branch_id": 1, "latitude": 35.6892, "longitude": 51.3890,
                  "accuracy_m": 10}
