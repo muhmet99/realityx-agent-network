@@ -83,6 +83,15 @@ def test_first_login_password_rotation_and_owner_session_controls(monkeypatch):
             "branch_id": 1, "movement_type": "withdrawal", "amount_toman": 10000,
         })
         assert withdrawal.status_code == 201
+        closed_cash = client.post("/v1/cash-sessions/" + str(cash_session.json()["id"]) + "/close",
+            headers=owner_headers, json={"counted_balance_toman": 140000})
+        assert closed_cash.status_code == 200
+        assert client.post("/v1/sales", headers=owner_headers, json={
+            "branch_id": 1, "amount_toman": 1000, "payment_method": "cash",
+        }).status_code == 409
+        assert client.post("/v1/cash-movements", headers=owner_headers, json={
+            "branch_id": 1, "movement_type": "deposit", "amount_toman": 1000,
+        }).status_code == 409
         from datetime import datetime
         from zoneinfo import ZoneInfo
         business_day = datetime.now(ZoneInfo("Asia/Tehran")).date().isoformat()
