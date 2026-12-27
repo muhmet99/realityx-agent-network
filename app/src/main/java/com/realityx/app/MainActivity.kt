@@ -2108,6 +2108,9 @@ private fun EquipmentPanel(apiUrl: String, token: String, branchText: String, ro
     var issue by remember { mutableStateOf("") }
     var selectedDevice by remember { mutableStateOf("") }
     var repairs by remember { mutableStateOf(org.json.JSONArray()) }
+    var inventoryParts by remember { mutableStateOf(org.json.JSONArray()) }
+    var selectedPartId by remember { mutableStateOf(-1) }
+    var partQuantity by remember { mutableStateOf("1") }
     var maintenancePlan by remember { mutableStateOf(JSONObject()) }
     var maintenanceRecords by remember { mutableStateOf(org.json.JSONArray()) }
     var maintenanceDueList by remember { mutableStateOf(org.json.JSONArray()) }
@@ -2170,10 +2173,15 @@ private fun EquipmentPanel(apiUrl: String, token: String, branchText: String, ro
                         accessToken = token).optJSONArray("devices") ?: org.json.JSONArray()
                     val dueRows = apiRequest(apiUrl, "/v1/maintenance/due?branch_id=" + branch,
                         accessToken = token).optJSONArray("plans") ?: org.json.JSONArray()
-                    deviceRows to dueRows
+                    val partsRows = apiRequest(apiUrl, "/v1/inventory?branch_id=" + branch,
+                        accessToken = token).optJSONArray("items") ?: org.json.JSONArray()
+                    Triple(deviceRows, dueRows, partsRows)
                 }
                 devices = result.first
                 maintenanceDueList = result.second
+                inventoryParts = result.third
+                if (selectedPartId < 0 && inventoryParts.length() > 0)
+                    selectedPartId = inventoryParts.optJSONObject(0)?.optInt("id") ?: -1
                 if (selectedDevice.isBlank() && devices.length() > 0)
                     selectedDevice = devices.optJSONObject(0)?.optString("id").orEmpty()
                 if (selectedDevice.isNotBlank()) {
@@ -2245,7 +2253,8 @@ private fun EquipmentPanel(apiUrl: String, token: String, branchText: String, ro
                         technicianNotes = repair.optString("technician_notes")
                     }) {
                         Text("درخواست " + repair.optInt("id") + " • " + repair.optString("status") +
-                            " • " + repair.optString("description"))
+                            " • " + repair.optString("description") + " • قطعات: " +
+                            repair.optLong("parts_cost_toman") + " تومان")
                     }
                 }
                 Divider()
@@ -2302,6 +2311,44 @@ private fun EquipmentPanel(apiUrl: String, token: String, branchText: String, ro
                         val record = maintenanceRecords.optJSONObject(i) ?: continue
                         Text(record.optString("completed_at") + " • موعد بعدی: " + record.optString("next_due_date"))
                     }
+                }
+                if (selectedRepair.toIntOrNull() != null &&
+                    repairs.optJSONObject((0 until repairs.length()).firstOrNull {
+                        repairs.optJSONObject(it)?.optString("id") == selectedRepair
+                    } ?: 0)?.optString("status") in setOf("open", "in_progress")) {
+                    Divider()
+                    Text("ثبت مصرف قطعات یدکی", fontWeight = FontWeight.SemiBold)
+                    if (inventoryParts.length() == 0) Text("برای این شعبه قطعه‌ای در انبار ثبت نشده است.")
+                    for (i in 0 until inventoryParts.length()) {
+                        val part = inventoryParts.optJSONObject(i) ?: continue
+                        OutlinedButton(enabled = !busy && part.optInt("quantity") > 0,
+                            onClick = { selectedPartId = part.optInt("id") },
+                            modifier = Modifier.fillMaxWidth()) {
+                            Text((if (selectedPartId == part.optInt("id")) "✓ " else "") +
+                                part.optString("name") + " • موجودی " + part.optInt("quantity") +
+                                " • میانگین " + part.optLong("average_unit_cost_toman") + " تومان")
+                        }
+                    }
+                    OutlinedTextField(partQuantity, { partQuantity = it.normalizedDigits().filter(Char::isDigit) },
+                        label = { Text("تعداد مصرف قطعه") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedButton(enabled = !busy && selectedPartId > 0 && (partQuantity.toIntOrNull() ?: 0) > 0,
+                        onClick = {
+                            scope.launch {
+                                busy = true
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        apiRequest(apiUrl, "/v1/repairs/$selectedRepair/parts", "POST", token,
+                                            JSONObject().put("inventory_item_id", selectedPartId)
+                                                .put("quantity", partQuantity.toInt()))
+                                    }
+                                    message = "مصرف قطعه ثبت شد؛ موجودی انبار و سند هزینه تعمیر به‌روزرسانی شد."
+                                    partQuantity = "1"
+                                    loadRepairs(selectedDevice)
+                                    refresh()
+                                } catch (e: Exception) { message = e.message ?: "ثبت مصرف قطعه ناموفق بود." }
+                                finally { busy = false }
+                            }
+                        }, modifier = Modifier.fillMaxWidth()) { Text("ثبت مصرف قطعه از انبار") }
                 }
                 if (selectedRepair.toIntOrNull() != null) {
                     Text("به‌روزرسانی درخواست انتخاب‌شده", fontWeight = FontWeight.SemiBold)
