@@ -1446,15 +1446,15 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
                                 val orderData = receipt.optJSONObject("order") ?: JSONObject()
                                 val receiptLines = orderData.optJSONArray("lines") ?: org.json.JSONArray()
                                 val receiptBuilder = StringBuilder()
-                                receiptBuilder.append("مهدیار • رسید فروش\\n")
-                                    .append("شماره: ").append(receipt.optString("receipt_number")).append("\\n")
-                                    .append("شعبه: ").append(receipt.optString("branch_name")).append("\\n")
-                                    .append("وضعیت: ").append(receipt.optString("payment_status")).append("\\n")
+                                receiptBuilder.append("مهدیار • رسید فروش\n")
+                                    .append("شماره: ").append(receipt.optString("receipt_number")).append("\n")
+                                    .append("شعبه: ").append(receipt.optString("branch_name")).append("\n")
+                                    .append("وضعیت: ").append(receipt.optString("payment_status")).append("\n")
                                 for (lineIndex in 0 until receiptLines.length()) {
                                     val receiptLine = receiptLines.optJSONObject(lineIndex) ?: continue
                                     receiptBuilder.append(receiptLine.optString("title")).append(" × ")
                                         .append(receiptLine.optInt("quantity")).append(" = ")
-                                        .append(receiptLine.optLong("line_total_toman")).append(" تومان\\n")
+                                        .append(receiptLine.optLong("line_total_toman")).append(" تومان\n")
                                 }
                                 receiptBuilder.append("جمع کل: ").append(orderData.optLong("total_toman")).append(" تومان")
                                 receiptText = receiptBuilder.toString()
