@@ -1552,6 +1552,10 @@ private fun InventoryPanel(apiUrl: String, token: String, branches: List<BranchU
     var qty by remember { mutableStateOf("") }
     var kind by remember { mutableStateOf("in") }
     var items by remember { mutableStateOf(org.json.JSONArray()) }
+    var targetBranch by remember { mutableStateOf("") }
+    var transferItem by remember { mutableStateOf("") }
+    var transferQuantity by remember { mutableStateOf("") }
+    var transfers by remember { mutableStateOf(org.json.JSONArray()) }
     var message by remember { mutableStateOf("برای دریافت موجودی، دکمه را بزنید.") }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -1561,10 +1565,16 @@ private fun InventoryPanel(apiUrl: String, token: String, branches: List<BranchU
         busy = true
         scope.launch {
             try {
-                items = withContext(Dispatchers.IO) {
-                    apiRequest(apiUrl, "/v1/inventory?branch_id=$id", accessToken = token).optJSONArray("items") ?: org.json.JSONArray()
+                val data = withContext(Dispatchers.IO) {
+                    Pair(
+                        apiRequest(apiUrl, "/v1/inventory?branch_id=$id", accessToken = token).optJSONArray("items") ?: org.json.JSONArray(),
+                        apiRequest(apiUrl, "/v1/inventory/transfers?branch_id=$id&limit=20", accessToken = token).optJSONArray("transfers") ?: org.json.JSONArray()
+                    )
                 }
-                message = "موجودی به‌روز شد."
+                items = data.first
+                transfers = data.second
+                if (transferItem.isBlank() && items.length() > 0) transferItem = items.optJSONObject(0)?.optString("name").orEmpty()
+                message = "موجودی و سوابق انتقال به‌روز شد."
             } catch (e: Exception) { message = e.message ?: "خطا در دریافت موجودی" }
             finally { busy = false }
         }
@@ -1612,6 +1622,45 @@ private fun InventoryPanel(apiUrl: String, token: String, branches: List<BranchU
                     }, modifier = Modifier.fillMaxWidth()) { Text("ثبت ورود / خروج") }
             }
         }
+        }
+        if (role in setOf("owner", "branch_manager", "warehouse")) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("انتقال کالا بین شعب", fontWeight = FontWeight.Bold)
+                    Text("مبدأ: شعبه " + branch)
+                    OutlinedTextField(targetBranch, { targetBranch = it.normalizedDigits().filter(Char::isDigit) }, label = { Text("شماره شعبه مقصد (۱ تا ۹)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    if (items.length() > 0) {
+                        Text("کالای قابل انتقال")
+                        for (i in 0 until items.length()) {
+                            val stock = items.optJSONObject(i) ?: continue
+                            FilterChip(selected = transferItem == stock.optString("name"), onClick = { transferItem = stock.optString("name") }, label = { Text(stock.optString("name") + " • " + stock.optInt("quantity") + " " + stock.optString("unit")) })
+                        }
+                    }
+                    OutlinedTextField(transferQuantity, { transferQuantity = it.normalizedDigits().filter(Char::isDigit) }, label = { Text("تعداد انتقال") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    Button(enabled = !busy && branch != null && targetBranch.toIntOrNull() in 1..9 && targetBranch.toIntOrNull() != branch && transferItem.isNotBlank() && (transferQuantity.toIntOrNull() ?: 0) > 0, onClick = {
+                        val from = branch ?: return@Button
+                        val to = targetBranch.toIntOrNull() ?: return@Button
+                        val selected = (0 until items.length()).mapNotNull { items.optJSONObject(it) }.firstOrNull { it.optString("name") == transferItem } ?: return@Button
+                        busy = true
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { apiRequest(apiUrl, "/v1/inventory/transfers", "POST", token, JSONObject().put("source_branch_id", from).put("target_branch_id", to).put("item_name", transferItem).put("unit", selected.optString("unit")).put("quantity", transferQuantity.toInt()).put("description", "انتقال ثبت‌شده از اپ مهدیار")) }
+                                transferQuantity = ""
+                                message = "انتقال کالا با موفقیت ثبت شد."
+                                refresh()
+                            } catch (e: Exception) { message = e.message ?: "ثبت انتقال ناموفق بود." }
+                            finally { busy = false }
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("ثبت انتقال بین شعب") }
+                    Text("آخرین انتقال‌های این شعبه", fontWeight = FontWeight.SemiBold)
+                    for (i in 0 until transfers.length()) {
+                        val transfer = transfers.optJSONObject(i) ?: continue
+                        Text(transfer.optString("item_name") + " • " + transfer.optInt("quantity") + " " + transfer.optString("unit"))
+                        Text("از شعبه " + transfer.optInt("source_branch_id") + " به شعبه " + transfer.optInt("target_branch_id"), style = MaterialTheme.typography.bodySmall)
+                        Divider()
+                    }
+                }
+            }
         }
     }
 }
