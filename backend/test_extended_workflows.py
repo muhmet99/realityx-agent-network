@@ -45,6 +45,17 @@ def test_financial_export_cash_reconciliation_repairs_and_attendance():
             "branch_id": 1, "amount_toman": 75000, "payment_method": "card",
             "description": "فروش کارت آزمون",
         }).status_code == 201
+
+        preview = client.post("/v1/assistant/commands/preview", headers=owner_headers, json={
+            "branch_id": 1, "command_text": "فروش ۲۵۰ هزار تومان نقدی شعبه ۱",
+        })
+        assert preview.status_code == 201
+        assert preview.json()["amount_toman"] == 250000
+        command_id = preview.json()["id"]
+        executed = client.post(f"/v1/assistant/commands/{command_id}/confirm", headers=owner_headers)
+        assert executed.status_code == 200
+        assert executed.json()["status"] == "executed"
+        assert client.post(f"/v1/assistant/commands/{command_id}/confirm", headers=owner_headers).status_code == 409
         assert client.post("/v1/expenses", headers=owner_headers, json={
             "branch_id": 1, "amount_toman": 25000, "payment_method": "cash",
             "category": "supplies", "description": "هزینه نقدی آزمون",
