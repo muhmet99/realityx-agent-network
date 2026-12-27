@@ -1,4 +1,6 @@
 from datetime import date, datetime, time, timedelta, timezone
+import json
+import re
 from typing import Literal
 from zoneinfo import ZoneInfo
 from io import BytesIO
@@ -53,6 +55,19 @@ class SaleOrder(Base):
     sale_id: Mapped[int | None] = mapped_column(ForeignKey("sales.id"), nullable=True, unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class AssistantCommand(Base):
+    __tablename__ = "assistant_commands"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    branch_id: Mapped[int] = mapped_column(ForeignKey("branches.id"), index=True)
+    intent: Mapped[str] = mapped_column(String(24))
+    payload_json: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    result_ref: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class SaleOrderLine(Base):
@@ -198,6 +213,11 @@ class SaleInput(BaseModel):
     description: str = Field(default="", max_length=500)
 
 
+class AssistantCommandPreviewInput(BaseModel):
+    command_text: str = Field(min_length=5, max_length=1000)
+    branch_id: int = Field(ge=1, le=9)
+
+
 class ServiceInput(BaseModel):
     branch_id: int | None = Field(default=None, ge=1, le=9)
     title: str = Field(min_length=2, max_length=120)
@@ -274,6 +294,148 @@ def list_branches(user: User = Depends(current_user), db: Session = Depends(get_
         query = query.where(Branch.id.in_(allowed))
     branches = db.scalars(query).all()
     return {"branches": [{"id": b.id, "name": b.name} for b in branches]}
+
+
+@router.post("/assistant/commands/preview", status_code=201)
+def preview_assistant_command(data: AssistantCommandPreviewInput,
+                              user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_branch(user, data.branch_id, db)
+    normalized = data.command_text.translate(str.maketrans(
+        "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
+    intent_terms = [term for term in ("فروش", "هزینه") if term in normalized]
+    if len(intent_terms) != 1:
+        raise HTTPException(status_code=422, detail="فرمان باید دقیقاً شامل یکی از عملیات فروش یا ثبت هزینه باشد.")
+    amount_match = re.search(r"(\d[\d,]*)\s*(میلیون|هزار)?\s*تومان", normalized)
+    if not amount_match:
+        raise HTTPException(status_code=422, detail="مبلغ را همراه با واحد تومان، هزار تومان یا میلیون تومان بیان کنید.")
+    amount = int(amount_match.group(1).replace(",", ""))
+    if amount_match.group(2) == "هزار":
+        amount *= 1000
+    elif amount_match.group(2) == "میلیون":
+        amount *= 1_000_000
+    if amount <= 0 or amount > 1_000_000_000_000:
+        raise HTTPException(status_code=422, detail="مبلغ فرمان خارج از محدوده مجاز است.")
+    if "کارتخوان" in normalized or "کارت‌خوان" in normalized or "کارت" in normalized:
+        payment_method = "card"
+    elif "نقد" in normalized:
+        payment_method = "cash"
+    else:
+        raise HTTPException(status_code=422, detail="روش پرداخت را مشخص کنید: نقدی یا کارت‌خوان.")
+    intent = intent_terms[0]
+    if intent == "فروش":
+        if user.role not in {"owner", "branch_manager", "staff"}:
+            raise HTTPException(status_code=403, detail="ثبت فروش برای نقش شما مجاز نیست.")
+        payload = {"branch_id": data.branch_id, "amount_toman": amount,
+            "payment_method": payment_method, "description": normalized[:500]}
+        intent_code = "sale"
+    else:
+        if user.role not in {"owner", "branch_manager", "accountant"}:
+            raise HTTPException(status_code=403, detail="ثبت هزینه برای نقش شما مجاز نیست.")
+        category = "تعمیرات" if "تعمیر" in normalized else (
+            "ملزومات" if any(word in normalized for word in ("کاغذ", "تونر", "ملزومات")) else "سایر هزینه‌ها")
+        payload = {"branch_id": data.branch_id, "amount_toman": amount,
+            "payment_method": payment_method, "category": category,
+            "description": normalized[:500]}
+        intent_code = "expense"
+    command = AssistantCommand(user_id=user.id, branch_id=data.branch_id,
+        intent=intent_code, payload_json=json.dumps(payload, ensure_ascii=False))
+    db.add(command)
+    db.commit()
+    db.refresh(command)
+    return {"id": command.id, "status": command.status, "intent": command.intent,
+        "branch_id": command.branch_id, "amount_toman": amount,
+        "payment_method": payment_method, "description": payload["description"],
+        "confirmation_required": True}
+
+
+@router.get("/assistant/commands")
+def list_assistant_commands(limit: int = Query(default=30, ge=1, le=100),
+                            user: User = Depends(current_user), db: Session = Depends(get_db)):
+    rows = db.scalars(select(AssistantCommand).where(
+        AssistantCommand.user_id == user.id).order_by(
+        AssistantCommand.created_at.desc()).limit(limit)).all()
+    return {"commands": [{"id": x.id, "intent": x.intent, "branch_id": x.branch_id,
+        "status": x.status, "result_ref": x.result_ref,
+        "created_at": x.created_at.isoformat()} for x in rows]}
+
+
+@router.post("/assistant/commands/{command_id}/confirm")
+def confirm_assistant_command(command_id: int, user: User = Depends(current_user),
+                              db: Session = Depends(get_db)):
+    command = db.scalar(select(AssistantCommand).where(
+        AssistantCommand.id == command_id).with_for_update())
+    if command is None:
+        raise HTTPException(status_code=404, detail="فرمان پیدا نشد.")
+    require_branch(user, command.branch_id, db)
+    if command.user_id != user.id and user.role != "owner":
+        raise HTTPException(status_code=403, detail="تأیید این فرمان برای شما مجاز نیست.")
+    if command.status != "pending":
+        raise HTTPException(status_code=409, detail="این فرمان قبلاً نهایی یا لغو شده است.")
+    payload = json.loads(command.payload_json)
+    if command.intent == "sale":
+        if user.role not in {"owner", "branch_manager", "staff"}:
+            raise HTTPException(status_code=403, detail="ثبت فروش برای نقش شما مجاز نیست.")
+        row = Sale(branch_id=command.branch_id, created_by=user.id,
+            amount_toman=payload["amount_toman"], payment_method=payload["payment_method"],
+            description=payload["description"])
+        db.add(row)
+        db.flush()
+        payment_account = "1000" if row.payment_method == "cash" else "1010"
+        stamp = row.created_at or datetime.now(timezone.utc)
+        post_source_journal(db, branch_id=row.branch_id,
+            entry_date=stamp.astimezone(ZoneInfo("Asia/Tehran")).date(),
+            description=f"فروش ثبت‌شده با دستیار #{row.id}", created_by=user.id,
+            source_key=f"sale:{row.id}", lines=[
+                (payment_account, "دریافت وجه فروش", row.amount_toman, 0),
+                ("4000", "درآمد خدمات", 0, row.amount_toman)])
+        result_type = "sale"
+    elif command.intent == "expense":
+        if user.role not in {"owner", "branch_manager", "accountant"}:
+            raise HTTPException(status_code=403, detail="ثبت هزینه برای نقش شما مجاز نیست.")
+        row = Expense(branch_id=command.branch_id, created_by=user.id,
+            amount_toman=payload["amount_toman"], payment_method=payload["payment_method"],
+            category=payload["category"], description=payload["description"])
+        db.add(row)
+        db.flush()
+        normalized_category = row.category.replace("ي", "ی").replace("ك", "ک")
+        expense_account = "5100" if "تعمیر" in normalized_category else (
+            "5000" if any(word in normalized_category for word in ("ملزومات", "کاغذ", "تونر", "جوهر")) else "5200")
+        payment_account = "1000" if row.payment_method == "cash" else "1010"
+        stamp = row.created_at or datetime.now(timezone.utc)
+        post_source_journal(db, branch_id=row.branch_id,
+            entry_date=stamp.astimezone(ZoneInfo("Asia/Tehran")).date(),
+            description=f"هزینه ثبت‌شده با دستیار #{row.id}", created_by=user.id,
+            source_key=f"expense:{row.id}", lines=[
+                (expense_account, row.category, row.amount_toman, 0),
+                (payment_account, "پرداخت هزینه", 0, row.amount_toman)])
+        result_type = "expense"
+    else:
+        raise HTTPException(status_code=409, detail="نوع فرمان پشتیبانی نمی‌شود.")
+    command.status = "executed"
+    command.result_ref = row.id
+    command.confirmed_at = datetime.now(timezone.utc)
+    db.add(AuditEvent(actor_user_id=user.id, action=f"assistant_{result_type}_confirmed"))
+    db.commit()
+    return {"id": command.id, "status": command.status,
+        "operation": result_type, "result_id": row.id,
+        "amount_toman": row.amount_toman}
+
+
+@router.post("/assistant/commands/{command_id}/cancel")
+def cancel_assistant_command(command_id: int, user: User = Depends(current_user),
+                             db: Session = Depends(get_db)):
+    command = db.get(AssistantCommand, command_id)
+    if command is None:
+        raise HTTPException(status_code=404, detail="فرمان پیدا نشد.")
+    require_branch(user, command.branch_id, db)
+    if command.user_id != user.id and user.role != "owner":
+        raise HTTPException(status_code=403, detail="لغو این فرمان برای شما مجاز نیست.")
+    if command.status != "pending":
+        raise HTTPException(status_code=409, detail="فقط فرمان در انتظار تأیید قابل لغو است.")
+    command.status = "cancelled"
+    db.add(AuditEvent(actor_user_id=user.id, action="assistant_command_cancelled"))
+    db.commit()
+    return {"id": command.id, "status": command.status}
 
 
 @router.get("/services")
