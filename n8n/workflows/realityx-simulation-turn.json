@@ -1,11 +1,116 @@
 {
- "name":"REALITYX - Simulation Turn",
- "nodes":[
-  {"parameters":{"httpMethod":"POST","path":"realityx/turn","responseMode":"responseNode","options":{}},"id":"2a3c0f8b-ef20-4f4a-9c2c-0d8c6b7b2001","name":"Simulation Turn Webhook","type":"n8n-nodes-base.webhook","typeVersion":2,"position":[220,300],"webhookId":"realityx-simulation-turn"},
-  {"parameters":{"jsCode":"const input = $json.body ?? $json;\nconst session_id = String(input.session_id ?? '').trim();\nconst message = String(input.message ?? '').trim();\nif (!/^[0-9a-f-]{36}$/i.test(session_id)) throw new Error('Invalid session_id');\nif (!message || message.length > 12000) throw new Error('Invalid message');\nreturn [{ json: { session_id, message, agent_id: String(input.agent_id ?? 'persona-actor').slice(0,80) } }];"},"id":"2a3c0f8b-ef20-4f4a-9c2c-0d8c6b7b2002","name":"Validate Turn","type":"n8n-nodes-base.code","typeVersion":2,"position":[460,300]},
-  {"parameters":{"method":"POST","url":"={{ 'http://api:8000/v1/sessions/' + $json.session_id + '/turn' }}","sendBody":true,"specifyBody":"json","jsonBody":"={{ JSON.stringify({ message: $json.message, agent_id: $json.agent_id }) }}","options":{"timeout":95000}},"id":"2a3c0f8b-ef20-4f4a-9c2c-0d8c6b7b2003","name":"Run Simulation Agent","type":"n8n-nodes-base.httpRequest","typeVersion":4.2,"position":[720,300]},
-  {"parameters":{"respondWith":"json","responseBody":"={{ $json }}","options":{"responseCode":200}},"id":"2a3c0f8b-ef20-4f4a-9c2c-0d8c6b7b2004","name":"Return Agent Reply","type":"n8n-nodes-base.respondToWebhook","typeVersion":1.1,"position":[980,300]}
- ],
- "connections":{"Simulation Turn Webhook":{"main":[[{"node":"Validate Turn","type":"main","index":0}]]},"Validate Turn":{"main":[[{"node":"Run Simulation Agent","type":"main","index":0}]]},"Run Simulation Agent":{"main":[[{"node":"Return Agent Reply","type":"main","index":0}]]}},
- "active":false,"settings":{"executionOrder":"v1"},"versionId":"2a3c0f8b-ef20-4f4a-9c2c-0d8c6b7b2005","meta":{"templateCredsSetupCompleted":true},"tags":[]
+  "name": "REALITYX - Simulation Turn",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "realityx/turn",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "2a3c0f8b-ef20-4f4a-9c2c-0d8c6b7b2001",
+      "name": "Simulation Turn Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ],
+      "webhookId": "realityx-simulation-turn"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $json.body ?? $json;\nconst session_id = String(input.session_id ?? '').trim();\nconst message = String(input.message ?? '').trim();\nif (!/^[0-9a-f-]{36}$/i.test(session_id)) throw new Error('Invalid session_id');\nif (!message || message.length > 12000) throw new Error('Invalid message');\nreturn [{ json: { session_id, message, agent_id: String(input.agent_id ?? 'persona-actor').slice(0,80) } }];"
+      },
+      "id": "2a3c0f8b-ef20-4f4a-9c2c-0d8c6b7b2002",
+      "name": "Validate Turn",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'http://api:8000/v1/sessions/' + $json.session_id + '/turn' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { message: $json.message, agent_id: $json.agent_id } }}",
+        "options": {
+          "timeout": 95000
+        }
+      },
+      "id": "2a3c0f8b-ef20-4f4a-9c2c-0d8c6b7b2003",
+      "name": "Run Simulation Agent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "2a3c0f8b-ef20-4f4a-9c2c-0d8c6b7b2004",
+      "name": "Return Agent Reply",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        980,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Simulation Turn Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Turn",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Turn": {
+      "main": [
+        [
+          {
+            "node": "Run Simulation Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Simulation Agent": {
+      "main": [
+        [
+          {
+            "node": "Return Agent Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "2a3c0f8b-ef20-4f4a-9c2c-0d8c6b7b2005",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
 }
