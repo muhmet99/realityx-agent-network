@@ -2427,7 +2427,7 @@ private fun EquipmentPanel(apiUrl: String, token: String, branchText: String, ro
                     if (inventoryParts.length() == 0) Text("برای این شعبه قطعه‌ای در انبار ثبت نشده است.")
                     for (i in 0 until inventoryParts.length()) {
                         val part = inventoryParts.optJSONObject(i) ?: continue
-                        OutlinedButton(enabled = !busy && part.optInt("quantity") > 0,
+                        OutlinedButton(enabled = !busy && part.optInt("quantity") > 0 && part.optLong("average_unit_cost_toman") > 0,
                             onClick = { selectedPartId = part.optInt("id") },
                             modifier = Modifier.fillMaxWidth()) {
                             Text((if (selectedPartId == part.optInt("id")) "✓ " else "") +
