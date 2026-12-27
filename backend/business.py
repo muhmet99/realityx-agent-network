@@ -75,6 +75,20 @@ class InventoryMovement(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
 
 
+class InventoryTransfer(Base):
+    __tablename__ = "inventory_transfers"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    source_branch_id: Mapped[int] = mapped_column(ForeignKey("branches.id"), index=True)
+    target_branch_id: Mapped[int] = mapped_column(ForeignKey("branches.id"), index=True)
+    item_name: Mapped[str] = mapped_column(String(120))
+    unit: Mapped[str] = mapped_column(String(24), default="عدد")
+    quantity: Mapped[int] = mapped_column(Integer)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    description: Mapped[str] = mapped_column(String(500), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+
 class InventoryAdjustmentInput(BaseModel):
     branch_id: int = Field(ge=1, le=9)
     item_name: str = Field(min_length=2, max_length=120)
@@ -82,6 +96,16 @@ class InventoryAdjustmentInput(BaseModel):
     movement_type: Literal["in", "out"]
     quantity: int = Field(gt=0, le=1_000_000)
     description: str = Field(default="", max_length=500)
+
+
+class InventoryTransferInput(BaseModel):
+    source_branch_id: int = Field(ge=1, le=9)
+    target_branch_id: int = Field(ge=1, le=9)
+    item_name: str = Field(min_length=2, max_length=120)
+    unit: str = Field(default="عدد", min_length=1, max_length=24)
+    quantity: int = Field(gt=0, le=1_000_000)
+    description: str = Field(default="", max_length=500)
+
 
 
 class SaleInput(BaseModel):
@@ -414,6 +438,76 @@ def adjust_inventory(data: InventoryAdjustmentInput,
     db.refresh(item)
     return {"item_id": item.id, "branch_id": item.branch_id, "name": item.name,
             "unit": item.unit, "quantity": item.quantity, "movement_type": data.movement_type}
+
+
+@router.post("/inventory/transfers", status_code=201)
+def transfer_inventory(data: InventoryTransferInput,
+                       user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if data.source_branch_id == data.target_branch_id:
+        raise HTTPException(status_code=422, detail="شعبه مبدأ و مقصد باید متفاوت باشند.")
+    require_branch(user, data.source_branch_id, db)
+    require_branch(user, data.target_branch_id, db)
+    if user.role not in {"owner", "branch_manager", "warehouse"}:
+        raise HTTPException(status_code=403, detail="انتقال کالا برای نقش شما مجاز نیست.")
+    name, unit = data.item_name.strip(), data.unit.strip()
+    source = db.scalar(select(InventoryItem).where(
+        InventoryItem.branch_id == data.source_branch_id,
+        InventoryItem.name == name).with_for_update())
+    if source is None or source.unit != unit:
+        raise HTTPException(status_code=404, detail="کالای موردنظر با همین واحد در انبار مبدأ پیدا نشد.")
+    if source.quantity < data.quantity:
+        raise HTTPException(status_code=409, detail="موجودی شعبه مبدأ برای این انتقال کافی نیست.")
+    target = db.scalar(select(InventoryItem).where(
+        InventoryItem.branch_id == data.target_branch_id,
+        InventoryItem.name == name).with_for_update())
+    if target is not None and target.unit != unit:
+        raise HTTPException(status_code=409, detail="واحد کالای موجود در شعبه مقصد متفاوت است.")
+    if target is None:
+        target = InventoryItem(branch_id=data.target_branch_id, name=name, unit=unit, quantity=0)
+        db.add(target)
+        db.flush()
+    source.quantity -= data.quantity
+    target.quantity += data.quantity
+    now = datetime.now(timezone.utc)
+    source.updated_at = now
+    target.updated_at = now
+    transfer = InventoryTransfer(source_branch_id=data.source_branch_id,
+        target_branch_id=data.target_branch_id, item_name=name, unit=unit,
+        quantity=data.quantity, created_by=user.id, description=data.description.strip())
+    db.add(transfer)
+    db.flush()
+    db.add_all([
+        InventoryMovement(item_id=source.id, branch_id=data.source_branch_id,
+            created_by=user.id, movement_type="out", quantity=data.quantity,
+            description=f"انتقال شماره {transfer.id} به شعبه {data.target_branch_id}"),
+        InventoryMovement(item_id=target.id, branch_id=data.target_branch_id,
+            created_by=user.id, movement_type="in", quantity=data.quantity,
+            description=f"انتقال شماره {transfer.id} از شعبه {data.source_branch_id}"),
+    ])
+    db.commit()
+    return {"id": transfer.id, "source_branch_id": transfer.source_branch_id,
+        "target_branch_id": transfer.target_branch_id, "item_name": transfer.item_name,
+        "unit": transfer.unit, "quantity": transfer.quantity,
+        "source_remaining_quantity": source.quantity, "target_quantity": target.quantity,
+        "created_at": transfer.created_at.isoformat()}
+
+
+@router.get("/inventory/transfers")
+def list_inventory_transfers(branch_id: int = Query(ge=1, le=9),
+        limit: int = Query(default=50, ge=1, le=200),
+        user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_branch(user, branch_id, db)
+    if user.role not in {"owner", "branch_manager", "warehouse"}:
+        raise HTTPException(status_code=403, detail="مشاهده انتقال‌های انبار برای نقش شما مجاز نیست.")
+    rows = db.scalars(select(InventoryTransfer).where(
+        (InventoryTransfer.source_branch_id == branch_id) |
+        (InventoryTransfer.target_branch_id == branch_id)
+    ).order_by(InventoryTransfer.created_at.desc(), InventoryTransfer.id.desc()).limit(limit)).all()
+    return {"transfers": [{"id": x.id, "source_branch_id": x.source_branch_id,
+        "target_branch_id": x.target_branch_id, "item_name": x.item_name,
+        "unit": x.unit, "quantity": x.quantity, "description": x.description,
+        "created_at": x.created_at.isoformat()} for x in rows]}
+
 
 
 @router.get("/transactions")
