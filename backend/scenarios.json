@@ -1,0 +1,8 @@
+[
+ {"id":"executive-meeting","name":"جلسه مدیریتی","category":"meeting","difficulty":"advanced","language":"fa","description":"ارائه تصمیم، پاسخ به پرسش‌های چالشی و مدیریت اختلاف نظر در جلسه."},
+ {"id":"public-speaking","name":"سخنرانی در برابر مخاطب","category":"speaking","difficulty":"intermediate","language":"fa","description":"تمرین سخنرانی با مخاطبان دارای واکنش و پرسش‌های متفاوت."},
+ {"id":"business-negotiation","name":"مذاکره تجاری","category":"negotiation","difficulty":"advanced","language":"multi","description":"مذاکره با طرف مقابل دارای اهداف، محدودیت‌ها و سبک رفتاری مستقل."},
+ {"id":"job-interview","name":"مصاحبه شغلی","category":"interview","difficulty":"intermediate","language":"multi","description":"مصاحبه‌گر حرفه‌ای، پرسش‌های پی‌درپی و ارزیابی پاسخ‌ها."},
+ {"id":"difficult-conversation","name":"گفتگوی دشوار","category":"difficult-conversation","difficulty":"advanced","language":"multi","description":"مدیریت تعارض، اعتراض، انتقاد و گفتگوهای حساس."},
+ {"id":"crisis-response","name":"مدیریت بحران","category":"crisis","difficulty":"expert","language":"multi","description":"تصمیم‌گیری و ارتباطات تحت فشار و با اطلاعات ناقص."}
+]
