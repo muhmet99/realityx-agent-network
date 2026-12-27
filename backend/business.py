@@ -401,6 +401,8 @@ def confirm_assistant_command(command_id: int, user: User = Depends(current_user
     elif command.intent == "expense":
         if user.role not in {"owner", "branch_manager", "accountant"}:
             raise HTTPException(status_code=403, detail="ثبت هزینه برای نقش شما مجاز نیست.")
+        if payload["payment_method"] == "cash" and payload["amount_toman"] > current_cash_on_hand(command.branch_id, db):
+            raise HTTPException(status_code=409, detail="موجودی نقدی صندوق برای پرداخت این هزینه کافی نیست.")
         row = Expense(branch_id=command.branch_id, created_by=user.id,
             amount_toman=payload["amount_toman"], payment_method=payload["payment_method"],
             category=payload["category"], description=payload["description"])
@@ -704,6 +706,8 @@ def create_expense(data: ExpenseInput, user: User = Depends(current_user), db: S
     require_branch(user, data.branch_id, db)
     if user.role not in {"owner", "branch_manager", "accountant"}:
         raise HTTPException(status_code=403, detail="ثبت هزینه برای نقش شما مجاز نیست.")
+    if data.payment_method == "cash" and data.amount_toman > current_cash_on_hand(data.branch_id, db):
+        raise HTTPException(status_code=409, detail="موجودی نقدی صندوق برای پرداخت این هزینه کافی نیست.")
     expense = Expense(branch_id=data.branch_id, created_by=user.id, amount_toman=data.amount_toman,
                       payment_method=data.payment_method, category=data.category.strip(),
                       description=data.description.strip())
