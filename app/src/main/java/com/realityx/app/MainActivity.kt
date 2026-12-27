@@ -2903,6 +2903,13 @@ private fun LedgerPanel(apiUrl: String, token: String, branches: List<BranchUi>)
     var branchId by remember(branches) { mutableStateOf(branches.firstOrNull()?.number?.toString().orEmpty()) }
     var balance by remember { mutableStateOf(JSONObject()) }
     var journals by remember { mutableStateOf(org.json.JSONArray()) }
+    var accounts by remember { mutableStateOf(org.json.JSONArray()) }
+    var journalDate by remember { mutableStateOf(LocalDate.now().toString()) }
+    var journalDescription by remember { mutableStateOf("") }
+    var journalReference by remember { mutableStateOf("") }
+    var debitAccountCode by remember { mutableStateOf("1000") }
+    var creditAccountCode by remember { mutableStateOf("4000") }
+    var journalAmount by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("برای مشاهده تراز آزمایشی، شعبه را انتخاب کنید.") }
     var busy by remember { mutableStateOf(false) }
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -2918,11 +2925,13 @@ private fun LedgerPanel(apiUrl: String, token: String, branches: List<BranchUi>)
                             val data = withContext(Dispatchers.IO) {
                                 Pair(
                                     apiRequest(apiUrl, "/v1/accounting/trial-balance?branch_id=" + branch, accessToken = token),
-                                    apiRequest(apiUrl, "/v1/accounting/journals?branch_id=" + branch + "&limit=30", accessToken = token)
+                                    apiRequest(apiUrl, "/v1/accounting/journals?branch_id=" + branch + "&limit=30", accessToken = token),
+                                    apiRequest(apiUrl, "/v1/accounting/accounts", accessToken = token)
                                 )
                             }
                             balance = data.first
                             journals = data.second.optJSONArray("journals") ?: org.json.JSONArray()
+                            accounts = data.third.optJSONArray("accounts") ?: org.json.JSONArray()
                             message = if (balance.optBoolean("balanced")) "تراز آزمایشی متوازن است." else "هشدار: جمع بدهکار و بستانکار برابر نیست."
                         } catch (e: Exception) { message = e.message ?: "دریافت تراز ناموفق بود." }
                         finally { busy = false }
@@ -2930,6 +2939,58 @@ private fun LedgerPanel(apiUrl: String, token: String, branches: List<BranchUi>)
                 }
             }, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "در حال دریافت…" else "دریافت تراز حساب‌ها") }
             Text(message, color = if (message.contains("هشدار")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            Divider()
+            Text("ثبت سند دستی دوطرفه", fontWeight = FontWeight.Bold)
+            Text("فقط برای اصلاحات مجاز؛ جمع بدهکار و بستانکار باید دقیقاً برابر باشد.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (accounts.length() > 0) {
+                Text("کدهای حساب: " + (0 until accounts.length()).mapNotNull { accounts.optJSONObject(it) }
+                    .joinToString(" • ") { it.optString("code") + " " + it.optString("name") },
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            OutlinedTextField(journalDate, { journalDate = it.normalizedDigits() },
+                label = { Text("تاریخ سند (YYYY-MM-DD)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(journalDescription, { journalDescription = it },
+                label = { Text("شرح سند") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(journalReference, { journalReference = it },
+                label = { Text("شماره مرجع (اختیاری)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(debitAccountCode, { debitAccountCode = it.normalizedDigits() },
+                label = { Text("کد حساب بدهکار") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(creditAccountCode, { creditAccountCode = it.normalizedDigits() },
+                label = { Text("کد حساب بستانکار") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(journalAmount, { journalAmount = it.normalizedDigits().filter(Char::isDigit) },
+                label = { Text("مبلغ سند (تومان)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            Button(enabled = !busy, onClick = {
+                val branch = branchId.normalizedDigits().toIntOrNull()
+                val amount = journalAmount.toLongOrNull()
+                val validDate = runCatching { LocalDate.parse(journalDate); true }.getOrDefault(false)
+                if (branch == null || branches.none { it.number == branch } ||
+                    !validDate || journalDescription.trim().length < 3 || amount == null || amount <= 0 ||
+                    debitAccountCode.isBlank() || creditAccountCode.isBlank() ||
+                    debitAccountCode.trim() == creditAccountCode.trim()) {
+                    message = "شعبه، تاریخ، شرح، دو کد حساب متفاوت و مبلغ معتبر را وارد کنید."
+                } else {
+                    scope.launch {
+                        busy = true
+                        try {
+                            val result = withContext(Dispatchers.IO) {
+                                apiRequest(apiUrl, "/v1/accounting/journals", "POST", token,
+                                    JSONObject().put("branch_id", branch).put("entry_date", journalDate)
+                                        .put("description", journalDescription.trim())
+                                        .put("reference", journalReference.trim())
+                                        .put("lines", org.json.JSONArray()
+                                            .put(JSONObject().put("account_code", debitAccountCode.trim())
+                                                .put("description", "بدهکار").put("debit_toman", amount).put("credit_toman", 0))
+                                            .put(JSONObject().put("account_code", creditAccountCode.trim())
+                                                .put("description", "بستانکار").put("debit_toman", 0).put("credit_toman", amount)))
+                            }
+                            message = "سند شماره " + result.optInt("id") + " با توازن کامل ثبت شد. برای تازه‌سازی تراز، دوباره دریافت تراز حساب‌ها را بزنید."
+                            journalDescription = ""; journalReference = ""; journalAmount = ""
+                        } catch (e: Exception) { message = e.message ?: "ثبت سند دستی ناموفق بود." }
+                        finally { busy = false }
+                    }
+                }
+            }, modifier = Modifier.fillMaxWidth()) { Text("ثبت سند دوطرفه") }
             if (balance.has("accounts")) {
                 MetricCard("جمع بدهکار", balance.optLong("total_debit_toman").toString(), "تومان", Modifier.fillMaxWidth())
                 MetricCard("جمع بستانکار", balance.optLong("total_credit_toman").toString(), "تومان", Modifier.fillMaxWidth())
