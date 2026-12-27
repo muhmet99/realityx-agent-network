@@ -4,7 +4,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import Date, DateTime, ForeignKey, Integer, String, UniqueConstraint, select
+from sqlalchemy import Date, DateTime, ForeignKey, Integer, String, UniqueConstraint, select, func
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from auth import AuditEvent, Base, User, current_user, get_db
