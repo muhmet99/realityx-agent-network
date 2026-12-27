@@ -389,6 +389,8 @@ def confirm_assistant_command(command_id: int, user: User = Depends(current_user
         db.flush()
         payment_account = "1000" if row.payment_method == "cash" else "1010"
         stamp = row.created_at or datetime.now(timezone.utc)
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
         post_source_journal(db, branch_id=row.branch_id,
             entry_date=stamp.astimezone(ZoneInfo("Asia/Tehran")).date(),
             description=f"فروش ثبت‌شده با دستیار #{row.id}", created_by=user.id,
