@@ -15,6 +15,10 @@ def test_attendance_routes_are_registered():
         assert "/v1/attendance/leaves" in paths
         assert "/v1/attendance/leaves/{leave_id}" in paths
         assert "/v1/attendance/timesheet" in paths
+        assert "/v1/payroll/compensation" in paths
+        assert "/v1/payroll/generate" in paths
+        assert "/v1/payroll" in paths
+        assert "/v1/payroll/{payroll_id}/paid" in paths
         assert "/v1/assistant/commands/preview" in paths
         assert "/v1/assistant/commands/{command_id}/confirm" in paths
         assert "/v1/orders" in paths
