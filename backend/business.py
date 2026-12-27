@@ -100,6 +100,37 @@ class InventoryItem(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
+class InventoryMinimumStock(Base):
+    __tablename__ = "inventory_minimum_stock"
+    __table_args__ = (UniqueConstraint("branch_id", "item_id", name="uq_inventory_minimum_item"),)
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    branch_id: Mapped[int] = mapped_column(ForeignKey("branches.id"), index=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("inventory_items.id"), index=True)
+    minimum_quantity: Mapped[int] = mapped_column(Integer, default=0)
+    updated_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class InventoryStocktake(Base):
+    __tablename__ = "inventory_stocktakes"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    branch_id: Mapped[int] = mapped_column(ForeignKey("branches.id"), index=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    note: Mapped[str] = mapped_column(String(500), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class InventoryStocktakeLine(Base):
+    __tablename__ = "inventory_stocktake_lines"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    stocktake_id: Mapped[int] = mapped_column(ForeignKey("inventory_stocktakes.id"), index=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("inventory_items.id"), index=True)
+    item_name: Mapped[str] = mapped_column(String(120))
+    system_quantity: Mapped[int] = mapped_column(Integer)
+    counted_quantity: Mapped[int] = mapped_column(Integer)
+    difference: Mapped[int] = mapped_column(Integer)
+
+
 class InventoryMovement(Base):
     __tablename__ = "inventory_movements"
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
@@ -133,6 +164,21 @@ class InventoryAdjustmentInput(BaseModel):
     movement_type: Literal["in", "out"]
     quantity: int = Field(gt=0, le=1_000_000)
     description: str = Field(default="", max_length=500)
+
+
+class InventoryMinimumStockInput(BaseModel):
+    minimum_quantity: int = Field(ge=0, le=1_000_000)
+
+
+class InventoryCountInput(BaseModel):
+    item_id: int = Field(gt=0)
+    counted_quantity: int = Field(ge=0, le=1_000_000)
+
+
+class InventoryStocktakeInput(BaseModel):
+    branch_id: int = Field(ge=1, le=9)
+    note: str = Field(default="", max_length=500)
+    items: list[InventoryCountInput] = Field(min_length=1, max_length=500)
 
 
 class InventoryTransferInput(BaseModel):
@@ -656,6 +702,109 @@ def list_inventory(branch_id: int = Query(ge=1, le=9),
          "quantity": item.quantity, "updated_at": item.updated_at.isoformat()}
         for item in items
     ]}
+
+
+@router.get("/inventory/alerts")
+def inventory_low_stock(branch_id: int = Query(ge=1, le=9),
+                        user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_branch(user, branch_id, db)
+    rows = db.execute(select(InventoryItem, InventoryMinimumStock.minimum_quantity)
+        .outerjoin(InventoryMinimumStock, (InventoryMinimumStock.item_id == InventoryItem.id) &
+                   (InventoryMinimumStock.branch_id == InventoryItem.branch_id))
+        .where(InventoryItem.branch_id == branch_id,
+               InventoryMinimumStock.minimum_quantity.is_not(None),
+               InventoryItem.quantity <= InventoryMinimumStock.minimum_quantity)
+        .order_by(InventoryItem.quantity, InventoryItem.name)).all()
+    return {"branch_id": branch_id, "alerts": [
+        {"item_id": item.id, "name": item.name, "unit": item.unit,
+         "quantity": item.quantity, "minimum_quantity": int(minimum)}
+        for item, minimum in rows]}
+
+
+@router.put("/inventory/items/{item_id}/minimum-stock")
+def set_inventory_minimum(item_id: int, data: InventoryMinimumStockInput,
+                           user: User = Depends(current_user), db: Session = Depends(get_db)):
+    item = db.get(InventoryItem, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="کالا پیدا نشد.")
+    require_branch(user, item.branch_id, db)
+    if user.role not in {"owner", "branch_manager", "warehouse"}:
+        raise HTTPException(status_code=403, detail="تنظیم حداقل موجودی برای نقش شما مجاز نیست.")
+    row = db.scalar(select(InventoryMinimumStock).where(
+        InventoryMinimumStock.item_id == item_id,
+        InventoryMinimumStock.branch_id == item.branch_id).with_for_update())
+    if row is None:
+        row = InventoryMinimumStock(branch_id=item.branch_id, item_id=item_id,
+            minimum_quantity=data.minimum_quantity, updated_by=user.id)
+        db.add(row)
+    else:
+        row.minimum_quantity = data.minimum_quantity
+        row.updated_by = user.id
+        row.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"item_id": item_id, "branch_id": item.branch_id,
+        "minimum_quantity": row.minimum_quantity}
+
+
+@router.post("/inventory/stocktakes", status_code=201)
+def create_inventory_stocktake(data: InventoryStocktakeInput,
+                               user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_branch(user, data.branch_id, db)
+    if user.role not in {"owner", "branch_manager", "warehouse"}:
+        raise HTTPException(status_code=403, detail="انبارگردانی برای نقش شما مجاز نیست.")
+    item_ids = [line.item_id for line in data.items]
+    if len(item_ids) != len(set(item_ids)):
+        raise HTTPException(status_code=422, detail="هر کالا باید فقط یک‌بار در برگه انبارگردانی بیاید.")
+    stocktake = InventoryStocktake(branch_id=data.branch_id, created_by=user.id,
+        note=data.note.strip())
+    db.add(stocktake)
+    db.flush()
+    results = []
+    now = datetime.now(timezone.utc)
+    for count in data.items:
+        item = db.scalar(select(InventoryItem).where(
+            InventoryItem.id == count.item_id,
+            InventoryItem.branch_id == data.branch_id).with_for_update())
+        if item is None:
+            raise HTTPException(status_code=404, detail="یکی از کالاها در این شعبه پیدا نشد.")
+        before = item.quantity
+        difference = count.counted_quantity - before
+        db.add(InventoryStocktakeLine(stocktake_id=stocktake.id, item_id=item.id,
+            item_name=item.name, system_quantity=before,
+            counted_quantity=count.counted_quantity, difference=difference))
+        if difference:
+            movement_type = "in" if difference > 0 else "out"
+            db.add(InventoryMovement(item_id=item.id, branch_id=data.branch_id,
+                created_by=user.id, movement_type=movement_type, quantity=abs(difference),
+                description=f"اصلاح انبارگردانی #{stocktake.id}"))
+            item.quantity = count.counted_quantity
+            item.updated_at = now
+        results.append({"item_id": item.id, "name": item.name,
+            "system_quantity": before, "counted_quantity": count.counted_quantity,
+            "difference": difference})
+    db.commit()
+    return {"id": stocktake.id, "branch_id": data.branch_id,
+        "note": stocktake.note, "created_at": stocktake.created_at.isoformat(),
+        "items": results}
+
+
+@router.get("/inventory/stocktakes")
+def list_inventory_stocktakes(branch_id: int = Query(ge=1, le=9),
+                              limit: int = Query(default=30, ge=1, le=100),
+                              user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_branch(user, branch_id, db)
+    if user.role not in {"owner", "branch_manager", "warehouse"}:
+        raise HTTPException(status_code=403, detail="سوابق انبارگردانی برای نقش شما مجاز نیست.")
+    rows = db.scalars(select(InventoryStocktake).where(
+        InventoryStocktake.branch_id == branch_id)
+        .order_by(InventoryStocktake.created_at.desc()).limit(limit)).all()
+    return {"stocktakes": [{"id": x.id, "note": x.note,
+        "created_at": x.created_at.isoformat(),
+        "items": [{"item_id": line.item_id, "item_name": line.item_name,
+            "system_quantity": line.system_quantity, "counted_quantity": line.counted_quantity,
+            "difference": line.difference} for line in db.scalars(select(InventoryStocktakeLine)
+                .where(InventoryStocktakeLine.stocktake_id == x.id)).all()]}
+        for x in rows]}
 
 
 @router.get("/inventory/movements")
