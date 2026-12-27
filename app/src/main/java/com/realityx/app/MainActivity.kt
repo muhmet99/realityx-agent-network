@@ -1514,6 +1514,8 @@ private fun PurchasingPanel(apiUrl: String, token: String, branchText: String) {
     var unit by remember { mutableStateOf("بسته") }
     var unitCost by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
+    var purchaseDueDate by remember { mutableStateOf(LocalDate.now().plusDays(7).toString()) }
+    var purchaseDueNote by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("خریدها و تأمین‌کنندگان شعبه را مدیریت کنید.") }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -1657,9 +1659,14 @@ private fun PurchasingPanel(apiUrl: String, token: String, branchText: String) {
                 label = { Text("قیمت واحد (تومان)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             OutlinedTextField(notes, { notes = it }, label = { Text("توضیحات سفارش") },
                 modifier = Modifier.fillMaxWidth(), maxLines = 2)
+            OutlinedTextField(purchaseDueDate, { purchaseDueDate = it.normalizedDigits() },
+                label = { Text("سررسید پرداخت (YYYY-MM-DD)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(purchaseDueNote, { purchaseDueNote = it },
+                label = { Text("یادداشت سررسید") }, modifier = Modifier.fillMaxWidth(), maxLines = 2)
             Button(enabled = !busy && selectedSupplier.toIntOrNull() != null &&
                 itemName.trim().length >= 2 && (quantity.toIntOrNull() ?: 0) > 0 &&
-                (unitCost.toLongOrNull() ?: -1) >= 0 && branch != null,
+                (unitCost.toLongOrNull() ?: -1) >= 0 && branch != null &&
+                runCatching { LocalDate.parse(purchaseDueDate); true }.getOrDefault(false),
                 onClick = {
                     scope.launch {
                         busy = true
@@ -1667,13 +1674,18 @@ private fun PurchasingPanel(apiUrl: String, token: String, branchText: String) {
                             val lines = org.json.JSONArray().put(JSONObject()
                                 .put("item_name", itemName.trim()).put("unit", unit.trim().ifBlank { "عدد" })
                                 .put("quantity", quantity.toInt()).put("unit_cost_toman", unitCost.toLong()))
-                            withContext(Dispatchers.IO) {
+                            val purchaseResult = withContext(Dispatchers.IO) {
                                 apiRequest(apiUrl, "/v1/purchases", "POST", token,
                                     JSONObject().put("branch_id", branch).put("supplier_id", selectedSupplier.toInt())
                                         .put("notes", notes.trim()).put("lines", lines))
                             }
-                            itemName = ""; quantity = "1"; unitCost = ""; notes = ""
-                            message = "سفارش خرید ثبت شد؛ پس از تحویل، آن را وارد انبار کنید."; refresh()
+                            withContext(Dispatchers.IO) {
+                                apiRequest(apiUrl, "/v1/purchases/" + purchaseResult.optInt("id") + "/due-date",
+                                    "PUT", token, JSONObject().put("due_date", purchaseDueDate)
+                                        .put("note", purchaseDueNote.trim()))
+                            }
+                            itemName = ""; quantity = "1"; unitCost = ""; notes = ""; purchaseDueNote = ""
+                            message = "سفارش خرید و سررسید پرداخت ثبت شد؛ پس از تحویل، آن را وارد انبار کنید."; refresh()
                         } catch (e: Exception) { message = e.message ?: "ثبت سفارش ناموفق بود." }
                         finally { busy = false }
                     }
@@ -1684,7 +1696,8 @@ private fun PurchasingPanel(apiUrl: String, token: String, branchText: String) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("سفارش " + purchase.optInt("id") + " • " + purchase.optString("supplier_name"))
-                        Text(purchase.optLong("total_toman").toString() + " تومان • " + purchase.optString("status"),
+                        Text(purchase.optLong("total_toman").toString() + " تومان • " + purchase.optString("status") +
+                            (if (purchase.optString("due_date").isNotBlank()) " • سررسید: " + purchase.optString("due_date") else ""),
                             style = MaterialTheme.typography.bodySmall)
                     }
                     if (purchase.optString("status") == "draft") {
