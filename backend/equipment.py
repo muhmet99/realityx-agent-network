@@ -4,7 +4,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import Date, DateTime, ForeignKey, Integer, String, UniqueConstraint, select, func
+from sqlalchemy import Date, DateTime, ForeignKey, Integer, String, UniqueConstraint, select, func, update
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from auth import AuditEvent, Base, User, current_user, get_db
@@ -74,6 +74,7 @@ class RepairPart(Base):
     item_name: Mapped[str] = mapped_column(String(120))
     unit: Mapped[str] = mapped_column(String(24), default="عدد")
     quantity: Mapped[int] = mapped_column(Integer)
+    returned_quantity: Mapped[int] = mapped_column(Integer, default=0)
     unit_cost_toman: Mapped[int] = mapped_column(Integer)
     total_cost_toman: Mapped[int] = mapped_column(Integer)
     created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
@@ -272,7 +273,7 @@ def list_repairs(device_id: int, user: User = Depends(current_user), db: Session
         for part in parts:
             returns = db.scalars(select(RepairPartReturn).where(
                 RepairPartReturn.repair_part_id == part.id)).all()
-            returned_quantity = sum(item.quantity for item in returns)
+            returned_quantity = part.returned_quantity
             returned_cost = sum(item.total_cost_toman for item in returns)
             net_part_cost = part.total_cost_toman - returned_cost
             parts_cost += net_part_cost
@@ -357,11 +358,16 @@ def return_repair_part(repair_id: int, repair_part_id: int, data: RepairPartRetu
         RepairPart.id == repair_part_id, RepairPart.repair_id == repair.id).with_for_update())
     if part is None:
         raise HTTPException(status_code=404, detail="قطعه مصرف‌شده در این تعمیر پیدا نشد.")
-    returned_quantity = db.scalar(select(func.coalesce(func.sum(RepairPartReturn.quantity), 0)).where(
-        RepairPartReturn.repair_part_id == part.id)) or 0
-    remaining = part.quantity - int(returned_quantity)
+    remaining = part.quantity - part.returned_quantity
     if data.quantity > remaining:
         raise HTTPException(status_code=409, detail="تعداد برگشتی از قطعات مصرف‌شده و برگشت‌نخورده بیشتر است.")
+    changed = db.execute(update(RepairPart).where(
+        RepairPart.id == part.id,
+        RepairPart.returned_quantity + data.quantity <= RepairPart.quantity
+    ).values(returned_quantity=RepairPart.returned_quantity + data.quantity))
+    if changed.rowcount != 1:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="مقدار برگشتی هم‌زمان توسط کاربر دیگری تغییر کرده است.")
     item = db.scalar(select(InventoryItem).where(
         InventoryItem.id == part.inventory_item_id,
         InventoryItem.branch_id == repair.branch_id).with_for_update())
