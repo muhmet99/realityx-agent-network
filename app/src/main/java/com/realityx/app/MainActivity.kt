@@ -1016,14 +1016,14 @@ private fun OperationsScreen(
                             .put("category", category.trim()).put("description", description.trim()))
                     }, modifier = Modifier.fillMaxWidth()) { Text("ثبت هزینه") }
                     Divider()
-                    Text("گردش صندوق", fontWeight = FontWeight.Bold)
+                    Text("تزریق سرمایه و برداشت مالک", fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(enabled = !busy, onClick = {
                             submit("/v1/cash-movements", JSONObject().put("movement_type", "deposit").put("description", description.trim()))
-                        }, modifier = Modifier.weight(1f)) { Text("واریز") }
+                        }, modifier = Modifier.weight(1f)) { Text("تزریق وجه به صندوق") }
                         OutlinedButton(enabled = !busy, onClick = {
                             submit("/v1/cash-movements", JSONObject().put("movement_type", "withdrawal").put("description", description.trim()))
-                        }, modifier = Modifier.weight(1f)) { Text("برداشت") }
+                        }, modifier = Modifier.weight(1f)) { Text("برداشت مالک") }
                     }
                 }
                 if (resultMessage.isNotBlank()) Text(resultMessage, color = if (resultMessage.contains("موفقیت")) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error)
