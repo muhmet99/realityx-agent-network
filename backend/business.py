@@ -727,8 +727,9 @@ def update_sale_order_status(order_id: int, data: SaleOrderStatusInput,
 @router.post("/sales", status_code=201)
 def create_sale(data: SaleInput, user: User = Depends(current_user), db: Session = Depends(get_db)):
     require_branch(user, data.branch_id, db)
-    if user.role not in {"owner", "branch_manager", "staff"}:
-        raise HTTPException(status_code=403, detail="ثبت فروش برای نقش شما مجاز نیست.")
+    if user.role not in {"owner", "branch_manager"}:
+        raise HTTPException(status_code=403,
+            detail="ثبت فروش مستقیم فقط برای مدیر مجاز است؛ کارکنان باید از سفارش با تعرفه مصوب استفاده کنند.")
     sale = Sale(branch_id=data.branch_id, created_by=user.id, amount_toman=data.amount_toman,
                 payment_method=data.payment_method, description=data.description.strip())
     db.add(sale)
