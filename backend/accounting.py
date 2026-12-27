@@ -1,4 +1,4 @@
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 from typing import Literal
 
@@ -299,7 +299,7 @@ def create_bank_reconciliation(data: BankReconciliationInput,
     from business import Sale
     tehran = ZoneInfo("Asia/Tehran")
     start_at = datetime.combine(data.start_date, time.min, tzinfo=tehran).astimezone(timezone.utc)
-    end_at = datetime.combine(data.end_date + __import__("datetime").timedelta(days=1),
+    end_at = datetime.combine(data.end_date + timedelta(days=1),
                               time.min, tzinfo=tehran).astimezone(timezone.utc)
     expected = int(db.scalar(select(func.coalesce(func.sum(Sale.amount_toman), 0)).where(
         Sale.branch_id == data.branch_id,
