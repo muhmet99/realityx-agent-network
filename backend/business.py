@@ -244,6 +244,8 @@ def create_service(data: ServiceInput, user: User = Depends(current_user),
         raise HTTPException(status_code=403, detail="مدیریت تعرفه خدمات برای نقش شما مجاز نیست.")
     if data.branch_id is not None:
         require_branch(user, data.branch_id, db)
+    elif user.role != "owner":
+        raise HTTPException(status_code=403, detail="تعرفه سراسری فقط توسط مدیر کل قابل ثبت است.")
     row = ServiceCatalog(branch_id=data.branch_id, title=data.title.strip(),
         unit=data.unit.strip(), price_toman=data.price_toman, created_by=user.id)
     db.add(row)
