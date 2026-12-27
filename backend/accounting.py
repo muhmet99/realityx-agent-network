@@ -7,7 +7,7 @@ from sqlalchemy import Date, DateTime, ForeignKey, Integer, String, UniqueConstr
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from auth import Base, Branch, User, current_user, get_db
-from business import require_branch, permitted_branch_ids
+
 
 router = APIRouter(prefix="/v1/accounting", tags=["double-entry-accounting"])
 
@@ -28,6 +28,7 @@ class JournalEntry(Base):
     entry_date: Mapped[date] = mapped_column(Date, index=True)
     description: Mapped[str] = mapped_column(String(500))
     reference: Mapped[str] = mapped_column(String(80), default="")
+    source_key: Mapped[str | None] = mapped_column(String(120), unique=True, nullable=True, index=True)
     created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
@@ -73,7 +74,37 @@ class JournalInput(BaseModel):
         return self
 
 
+def post_source_journal(db: Session, *, branch_id: int, entry_date: date, description: str,
+                        created_by: str, source_key: str,
+                        lines: list[tuple[str, str, int, int]]) -> JournalEntry:
+    """Post a balanced journal for a source transaction in the caller's transaction."""
+    existing = db.scalar(select(JournalEntry).where(JournalEntry.source_key == source_key))
+    if existing is not None:
+        return existing
+    debit = sum(line[2] for line in lines)
+    credit = sum(line[3] for line in lines)
+    if debit <= 0 or debit != credit:
+        raise ValueError("Source journal must be balanced and non-zero.")
+    codes = {line[0] for line in lines}
+    accounts = {x.code for x in db.scalars(select(LedgerAccount).where(
+        LedgerAccount.code.in_(codes), LedgerAccount.enabled.is_(True))).all()}
+    if codes - accounts:
+        raise ValueError("Required ledger account is missing or disabled.")
+    entry = JournalEntry(branch_id=branch_id, entry_date=entry_date,
+                         description=description[:500], reference=source_key[:80],
+                         source_key=source_key, created_by=created_by)
+    db.add(entry)
+    db.flush()
+    for code, memo, debit_amount, credit_amount in lines:
+        db.add(JournalLine(entry_id=entry.id, account_code=code,
+                           description=memo[:250], debit_toman=debit_amount,
+                           credit_toman=credit_amount))
+    db.flush()
+    return entry
+
+
 def accounting_access(user: User, branch_id: int, db: Session):
+    from business import require_branch
     require_branch(user, branch_id, db)
     if user.role not in {"owner", "branch_manager", "accountant"}:
         raise HTTPException(status_code=403, detail="دسترسی به حسابداری برای نقش شما مجاز نیست.")
