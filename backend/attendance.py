@@ -1,4 +1,4 @@
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 from math import asin, cos, radians, sin, sqrt
 from typing import Literal
@@ -172,7 +172,7 @@ def attendance_timesheet(
         raise HTTPException(status_code=422, detail="بازه گزارش باید بین ۱ تا ۳۱ روز باشد.")
     zone = ZoneInfo("Asia/Tehran")
     start_utc = datetime.combine(start_date, time.min, tzinfo=zone).astimezone(timezone.utc)
-    end_utc = datetime.combine(end_date + __import__("datetime").timedelta(days=1),
+    end_utc = datetime.combine(end_date + timedelta(days=1),
                                time.min, tzinfo=zone).astimezone(timezone.utc)
     event_rows = db.execute(select(AttendanceEvent, User.username).join(
         User, User.id == AttendanceEvent.user_id).where(
@@ -193,7 +193,7 @@ def attendance_timesheet(
         LeaveRequest.branch_id == branch_id, LeaveRequest.status == "approved",
         LeaveRequest.start_date <= end_date, LeaveRequest.end_date >= start_date)).all()
     approved_leave = {(row.user_id, day) for row in leave_rows
-        for day in (start_date + __import__("datetime").timedelta(days=n)
+        for day in (start_date + timedelta(days=n)
                     for n in range((end_date - start_date).days + 1))
         if row.start_date <= day <= row.end_date}
     rows = []
