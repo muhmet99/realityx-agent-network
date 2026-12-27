@@ -862,7 +862,7 @@ private fun MahdyarApp(context: Context) {
                 if (branches.all { it.subtitle == "در انتظار دریافت از سرور" }) branches = LocalSnapshotStore.branches(context).ifEmpty { branches }
                 if (dashboardData.length() == 0) dashboardData = LocalSnapshotStore.dashboard(context)
                 serverStatus = "اتصال برقرار نیست؛ آخرین اطلاعات ذخیره‌شده نمایش داده می‌شود"
-                loginOpen = false
+                loginOpen = signedInUser.length() == 0 || token.isBlank()
             }
         }
     }
