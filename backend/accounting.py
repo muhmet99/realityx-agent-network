@@ -116,6 +116,7 @@ def seed_chart_of_accounts(db: Session):
         ("2000", "بدهی به تأمین‌کنندگان", "liability", "credit"),
         ("3000", "سرمایه", "equity", "credit"),
         ("4000", "درآمد خدمات", "income", "credit"),
+        ("4200", "سایر درآمدها و اضافه صندوق", "income", "credit"),
         ("5000", "هزینه ملزومات", "expense", "debit"),
         ("5100", "هزینه تعمیرات", "expense", "debit"),
         ("5200", "سایر هزینه‌ها", "expense", "debit"),
