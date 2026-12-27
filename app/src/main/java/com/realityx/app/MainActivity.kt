@@ -1116,7 +1116,7 @@ private fun OperationsScreen(
             }
         }
         }
-        if (role == "staff") {
+        if (role in setOf("staff", "warehouse", "technician")) {
             if (branches.size > 1) {
                 Text("شعبه کاری", fontWeight = FontWeight.SemiBold)
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
