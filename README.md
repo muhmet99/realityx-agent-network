@@ -22,7 +22,7 @@ This branch is an early scaffold, not a production-ready platform:
 - High/critical-risk scenario definitions cannot disable human approval.
 - A durable run control plane records step state, approval decisions, idempotency keys and append-only audit events. A fail-closed worker lease API can atomically claim approved queued runs, renew bounded leases and record dependency-checked step status reports; it still does not execute workflow steps.
 - A persistent agent registry provides ten Persian role templates, configurable agent records, bounded budgets, validated tool allowlists and append-only change history. Registry mutations fail closed unless a server-side admin secret is configured.
-- Run lifecycle API tests cover approval/rejection, cancellation before execution, duplicate-request protection and audit immutability.
+- Run lifecycle API tests cover approval/rejection, pre-execution and cooperative cancellation, concurrent worker claims, expired lease handling, duplicate-request protection and audit immutability.
 - Unit and HTTP-level API tests cover dependency ordering, unknown dependencies, cycles, critical-risk approval policy, persistence/version history, and safe import/export.
 - The API does not execute generic scenarios yet; n8n dispatch, prompt-to-plan generation, authenticated approver identities and executor integration remain future work. Keep the API loopback-only.
 - The current web UI is still a starter simulation interface.
@@ -35,7 +35,7 @@ See [docs/AGENT_REGISTRY.md](docs/AGENT_REGISTRY.md) for role templates, registr
 
 ## Run control plane
 
-See [docs/RUN_CONTROL.md](docs/RUN_CONTROL.md) for run lifecycle and [docs/WORKER_CONTRACT.md](docs/WORKER_CONTRACT.md) for worker lease and step-reporting contracts.
+See [docs/RUN_CONTROL.md](docs/RUN_CONTROL.md) for run lifecycle and [docs/WORKER_CONTRACT.md](docs/WORKER_CONTRACT.md) for worker lease, step-reporting and cooperative cancellation contracts.
 
 ## Android hosting constraint
 
