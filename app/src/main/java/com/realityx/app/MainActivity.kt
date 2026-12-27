@@ -2312,10 +2312,10 @@ private fun EquipmentPanel(apiUrl: String, token: String, branchText: String, ro
                         Text(record.optString("completed_at") + " • موعد بعدی: " + record.optString("next_due_date"))
                     }
                 }
-                if (selectedRepair.toIntOrNull() != null &&
-                    repairs.optJSONObject((0 until repairs.length()).firstOrNull {
-                        repairs.optJSONObject(it)?.optString("id") == selectedRepair
-                    } ?: 0)?.optString("status") in setOf("open", "in_progress")) {
+                val selectedRepairRow = (0 until repairs.length()).mapNotNull { repairs.optJSONObject(it) }
+                    .firstOrNull { it.optString("id") == selectedRepair }
+                if (selectedRepairRow != null &&
+                    selectedRepairRow.optString("status") in setOf("open", "in_progress")) {
                     Divider()
                     Text("ثبت مصرف قطعات یدکی", fontWeight = FontWeight.SemiBold)
                     if (inventoryParts.length() == 0) Text("برای این شعبه قطعه‌ای در انبار ثبت نشده است.")
