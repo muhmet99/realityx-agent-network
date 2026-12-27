@@ -141,7 +141,7 @@ def pay_supplier(supplier_id: int, data: SupplierPaymentInput,
     purchasing_access(user, data.branch_id, db)
     if user.role not in {"owner", "branch_manager", "accountant"}:
         raise HTTPException(status_code=403, detail="ثبت تسویه تأمین‌کننده برای نقش شما مجاز نیست.")
-    supplier = db.get(Supplier, supplier_id)
+    supplier = db.scalar(select(Supplier).where(Supplier.id == supplier_id).with_for_update())
     if supplier is None:
         raise HTTPException(status_code=404, detail="تأمین‌کننده پیدا نشد.")
     purchased = int(db.scalar(select(func.coalesce(func.sum(Purchase.total_toman), 0)).where(
