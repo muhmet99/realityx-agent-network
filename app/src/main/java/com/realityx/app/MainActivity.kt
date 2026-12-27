@@ -1231,7 +1231,7 @@ private fun OperationsScreen(
                 if (role in setOf("owner", "accountant")) {
                     FilterChip(selected = advancedModule == "payroll", onClick = { advancedModule = "payroll" }, label = { Text("حقوق و دستمزد") })
                 }
-                if (role in setOf("staff", "technician")) {
+                if (role in setOf("staff", "technician", "branch_manager")) {
                     FilterChip(selected = advancedModule == "my_payroll", onClick = { advancedModule = "my_payroll" }, label = { Text("فیش حقوقی من") })
                 }
             }
@@ -1241,7 +1241,7 @@ private fun OperationsScreen(
                 "equipment" -> if (role in setOf("owner", "branch_manager", "technician")) EquipmentPanel(apiUrl, token, branchId, role)
                 "attendance" -> if (role in setOf("owner", "branch_manager", "staff", "technician", "accountant")) AttendancePanel(apiUrl, token, branchId, role)
                 "payroll" -> if (role in setOf("owner", "accountant")) PayrollPanel(apiUrl, token, branchId)
-                "my_payroll" -> if (role in setOf("staff", "technician")) MyPayrollPanel(apiUrl, token, branchId)
+                "my_payroll" -> if (role in setOf("staff", "technician", "branch_manager")) MyPayrollPanel(apiUrl, token, branchId)
             }
         }
         if (role in setOf("owner", "branch_manager", "warehouse")) {
