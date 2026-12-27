@@ -179,6 +179,7 @@ class InventoryAdjustmentInput(BaseModel):
     unit: str = Field(default="عدد", min_length=1, max_length=24)
     movement_type: Literal["in", "out"]
     quantity: int = Field(gt=0, le=1_000_000)
+    unit_cost_toman: int | None = Field(default=None, ge=0, le=1_000_000_000)
     description: str = Field(default="", max_length=500)
 
 
@@ -1202,6 +1203,10 @@ def adjust_inventory(data: InventoryAdjustmentInput,
     new_quantity = item.quantity + data.quantity if data.movement_type == "in" else item.quantity - data.quantity
     if new_quantity < 0:
         raise HTTPException(status_code=409, detail="موجودی کافی نیست؛ خروجی بیشتر از موجودی مجاز نیست.")
+    previous_value = item.quantity * item.average_unit_cost_toman
+    if data.movement_type == "in" and data.unit_cost_toman is not None:
+        incoming_value = data.quantity * data.unit_cost_toman
+        item.average_unit_cost_toman = (previous_value + incoming_value) // new_quantity
     item.quantity = new_quantity
     if item.quantity == 0:
         item.average_unit_cost_toman = 0
