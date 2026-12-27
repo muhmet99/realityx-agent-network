@@ -273,6 +273,7 @@ def download_message_attachment(message_id: int, attachment_id: int,
         "Content-Length": str(row.size_bytes),
         "Content-Disposition": f"attachment; filename*=UTF-8''{quote(row.filename)}",
         "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, no-store",
     })
 
 
