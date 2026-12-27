@@ -195,8 +195,8 @@ class ShiftInput(BaseModel):
     user_id: str = Field(min_length=1, max_length=36)
     branch_id: int = Field(ge=1, le=9)
     shift_date: date
-    starts_at: str = Field(pattern=r"^(?:[01]\\d|2[0-3]):[0-5]\\d$")
-    ends_at: str = Field(pattern=r"^(?:[01]\\d|2[0-3]):[0-5]\\d$")
+    starts_at: str = Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    ends_at: str = Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
     note: str = Field(default="", max_length=300)
 
 
