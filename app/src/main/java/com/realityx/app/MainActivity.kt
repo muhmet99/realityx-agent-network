@@ -63,6 +63,35 @@ private enum class MainTab(val title: String, val symbol: String) {
     COMMUNICATIONS("پیام‌ها", "✉"), REPORTS("گزارش", "▤"), ACCOUNT("حساب", "◉")
 }
 private data class BranchUi(val number: Int, val title: String, val subtitle: String)
+
+private object LocalSnapshotStore {
+    private const val PREFS = "mahdyar_local_snapshot"
+    fun user(context: Context): JSONObject = try {
+        JSONObject(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("user", "{}") ?: "{}")
+    } catch (_: Exception) { JSONObject() }
+    fun branches(context: Context): List<BranchUi> = try {
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("branches", "[]") ?: "[]"
+        val array = org.json.JSONArray(raw)
+        (0 until array.length()).mapNotNull { index ->
+            val item = array.optJSONObject(index) ?: return@mapNotNull null
+            val id = item.optInt("id")
+            val name = item.optString("name")
+            if (id !in 1..9 || name.isBlank()) null else BranchUi(id, name, "آخرین اطلاعات ذخیره‌شده")
+        }
+    } catch (_: Exception) { emptyList() }
+    fun dashboard(context: Context): JSONObject = try {
+        JSONObject(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("dashboard", "{}") ?: "{}")
+    } catch (_: Exception) { JSONObject() }
+    fun save(context: Context, user: JSONObject, branchResponse: JSONObject, dashboard: JSONObject) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("user", user.toString())
+            .putString("branches", (branchResponse.optJSONArray("branches") ?: org.json.JSONArray()).toString())
+            .putString("dashboard", dashboard.toString()).apply()
+    }
+    fun clear(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+    }
+}
 private fun String.normalizedDigits(): String = map { ch ->
     when (ch) {
         in '۰'..'۹' -> '0' + (ch - '۰')
@@ -754,13 +783,13 @@ private fun MahdyarApp(context: Context) {
     var newPasswordDraft by remember { mutableStateOf("") }
     var loginBusy by remember { mutableStateOf(false) }
     var loginError by remember { mutableStateOf("") }
-    var signedInUser by remember { mutableStateOf(JSONObject()) }
+    var signedInUser by remember { mutableStateOf(LocalSnapshotStore.user(context)) }
     var selectedTab by remember { mutableStateOf(MainTab.HOME) }
     var serverStatus by remember { mutableStateOf(if (apiUrl.isBlank()) "سرور هنوز تنظیم نشده" else "برای ورود آماده است") }
     var checking by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    var branches by remember { mutableStateOf((1..9).map { BranchUi(it, "شعبه $it", "در انتظار دریافت از سرور") }) }
-    var dashboardData by remember { mutableStateOf(JSONObject()) }
+    var branches by remember { mutableStateOf(LocalSnapshotStore.branches(context).ifEmpty { (1..9).map { BranchUi(it, "شعبه $it", "در انتظار دریافت از سرور") } }) }
+    var dashboardData by remember { mutableStateOf(LocalSnapshotStore.dashboard(context)) }
 
     LaunchedEffect(apiUrl) {
         if (token.isNotBlank() && isAllowedApiUrl(apiUrl)) {
@@ -780,13 +809,15 @@ private fun MahdyarApp(context: Context) {
                     BranchUi(item.getInt("id"), item.getString("name"), "دریافت‌شده از سرور")
                 }
                 dashboardData = loaded.second
-                serverStatus = "نشست قبلی بازیابی شد"
+                LocalSnapshotStore.save(context, me, loaded.first, loaded.second)
+                serverStatus = "اتصال برقرار؛ اطلاعات به‌روز شد"
             } catch (_: Exception) {
-                SecureTokenStore.clear(context)
-                token = ""
-                signedInUser = JSONObject()
-                serverStatus = "نشست قبلی منقضی شده؛ دوباره وارد شوید"
-                loginOpen = apiUrl.isNotBlank()
+                // Preserve the local session and last snapshot during temporary network failures.
+                if (signedInUser.length() == 0) signedInUser = LocalSnapshotStore.user(context)
+                if (branches.all { it.subtitle == "در انتظار دریافت از سرور" }) branches = LocalSnapshotStore.branches(context).ifEmpty { branches }
+                if (dashboardData.length() == 0) dashboardData = LocalSnapshotStore.dashboard(context)
+                serverStatus = "اتصال برقرار نیست؛ آخرین اطلاعات ذخیره‌شده نمایش داده می‌شود"
+                loginOpen = false
             }
         }
     }
@@ -888,6 +919,7 @@ private fun MahdyarApp(context: Context) {
                                     BranchUi(item.getInt("id"), item.getString("name"), "دریافت‌شده از سرور")
                                 }
                                 dashboardData = loaded.second
+                                LocalSnapshotStore.save(context, signedInUser, loaded.first, loaded.second)
                             } catch (_: Exception) { serverStatus = "به‌روزرسانی اطلاعات ناموفق بود" }
                         }
                     }
@@ -898,6 +930,7 @@ private fun MahdyarApp(context: Context) {
                                 try { withContext(Dispatchers.IO) { apiRequest(apiUrl, "/v1/auth/logout", "POST", token, JSONObject()) } } catch (_: Exception) {}
                             }
                             SecureTokenStore.clear(context)
+                            LocalSnapshotStore.clear(context)
                             token = ""; signedInUser = JSONObject(); loginOpen = apiUrl.isNotBlank(); passwordDraft = ""
                         }
                     }
@@ -919,6 +952,7 @@ private fun MahdyarApp(context: Context) {
                             if (isAllowedApiUrl(normalized)) {
                                 if (normalized != apiUrl) {
                                     SecureTokenStore.clear(context)
+                                    LocalSnapshotStore.clear(context)
                                     token = ""; signedInUser = JSONObject()
                                 }
                                 apiUrl = normalized
@@ -976,6 +1010,7 @@ private fun MahdyarApp(context: Context) {
                                             }
                                         }
                                         dashboardData = loaded.second
+                                LocalSnapshotStore.save(context, signedInUser, loaded.first, loaded.second)
                                     }
                                     passwordDraft = ""
                                 } catch (e: Exception) {
@@ -1015,6 +1050,7 @@ private fun MahdyarApp(context: Context) {
                                             JSONObject().put("current_password", currentPasswordDraft).put("new_password", newPasswordDraft))
                                     }
                                     SecureTokenStore.clear(context)
+                                    LocalSnapshotStore.clear(context)
                                     token = ""; signedInUser = JSONObject(); changePasswordOpen = false
                                     loginOpen = true; currentPasswordDraft = ""; newPasswordDraft = ""
                                     loginError = "رمز تغییر کرد؛ لطفاً دوباره وارد شوید."
