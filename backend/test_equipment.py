@@ -28,6 +28,9 @@ def test_equipment_routes_are_registered():
         assert "/v1/devices" in paths
         assert "/v1/devices/{device_id}/repairs" in paths
         assert "/v1/repairs/{repair_id}" in paths
+        assert "/v1/maintenance/due" in paths
+        assert "/v1/devices/{device_id}/maintenance-plan" in paths
+        assert "/v1/devices/{device_id}/maintenance/complete" in paths
 
 
 def test_technician_can_update_progress_but_cannot_change_repair_cost():
