@@ -72,6 +72,7 @@ class RepairPart(Base):
     repair_id: Mapped[int] = mapped_column(ForeignKey("device_repairs.id"), index=True)
     inventory_item_id: Mapped[int] = mapped_column(ForeignKey("inventory_items.id"), index=True)
     item_name: Mapped[str] = mapped_column(String(120))
+    unit: Mapped[str] = mapped_column(String(24), default="عدد")
     quantity: Mapped[int] = mapped_column(Integer)
     unit_cost_toman: Mapped[int] = mapped_column(Integer)
     total_cost_toman: Mapped[int] = mapped_column(Integer)
@@ -256,7 +257,7 @@ def list_repairs(device_id: int, user: User = Depends(current_user), db: Session
             "cost_toman": row.cost_toman, "parts_cost_toman": parts_cost,
             "total_cost_toman": row.cost_toman + parts_cost,
             "parts": [{"id": part.id, "item_name": part.item_name,
-                "quantity": part.quantity, "unit_cost_toman": part.unit_cost_toman,
+                "quantity": part.quantity, "unit": part.unit, "unit_cost_toman": part.unit_cost_toman,
                 "total_cost_toman": part.total_cost_toman} for part in parts],
             "technician_notes": row.technician_notes,
             "created_at": row.created_at.isoformat(),
@@ -287,7 +288,7 @@ def consume_repair_part(repair_id: int, data: RepairPartInput,
     total = item.average_unit_cost_toman * data.quantity
     now = datetime.now(timezone.utc)
     row = RepairPart(repair_id=repair.id, inventory_item_id=item.id,
-        item_name=item.name, quantity=data.quantity,
+        item_name=item.name, unit=item.unit, quantity=data.quantity,
         unit_cost_toman=item.average_unit_cost_toman,
         total_cost_toman=total, created_by=user.id)
     db.add(row)
@@ -308,7 +309,7 @@ def consume_repair_part(repair_id: int, data: RepairPartInput,
     db.add(AuditEvent(actor_user_id=user.id, action="repair_part_consumed"))
     db.commit()
     return {"id": row.id, "repair_id": repair.id, "item_name": row.item_name,
-        "quantity": row.quantity, "unit_cost_toman": row.unit_cost_toman,
+        "quantity": row.quantity, "unit": row.unit, "unit_cost_toman": row.unit_cost_toman,
         "total_cost_toman": row.total_cost_toman, "remaining_quantity": item.quantity}
 
 
