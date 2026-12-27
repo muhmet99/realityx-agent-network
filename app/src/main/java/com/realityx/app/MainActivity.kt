@@ -263,7 +263,10 @@ private fun VoiceAssistantScreen(
         if (recognizedText.isBlank()) return
         val match = Regex("شعبه\\s*([0-9۰-۹]+)").find(recognizedText)
         val requestedBranch = match?.groupValues?.getOrNull(1)?.normalizedDigits()?.toIntOrNull()
-        val branchId = requestedBranch ?: if (branches.size == 1) branches.first().number else null
+        val branchWords = mapOf("یک" to 1, "دو" to 2, "سه" to 3, "چهار" to 4, "پنج" to 5,
+            "شش" to 6, "هفت" to 7, "هشت" to 8, "نه" to 9)
+        val spokenBranch = branchWords.entries.firstOrNull { recognizedText.contains("شعبه " + it.key) }?.value
+        val branchId = requestedBranch ?: spokenBranch ?: if (branches.size == 1) branches.first().number else null
         if (branchId == null || branchId !in 1..9) {
             commandMessage = "شماره شعبه را در فرمان بگویید؛ مثلاً شعبه ۲."
             return
