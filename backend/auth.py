@@ -1,5 +1,6 @@
 import os
 import uuid
+import hashlib
 from datetime import datetime, timedelta, timezone
 from typing import Generator
 
@@ -62,6 +63,15 @@ class AuthSession(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+class LoginThrottle(Base):
+    __tablename__ = "login_throttles"
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    failed_attempts: Mapped[int] = mapped_column(default=0)
+    window_started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
 
 class AuditEvent(Base):
     __tablename__ = "audit_events"
@@ -153,15 +163,51 @@ class ChangePasswordInput(BaseModel):
 router = APIRouter(prefix="/v1/auth", tags=["authentication"])
 
 @router.post("/login")
-def login(data: LoginInput, db: Session = Depends(get_db)):
-    user = db.scalar(select(User).where(User.username == data.username))
+def login(data: LoginInput, request: Request, db: Session = Depends(get_db)):
+    # A persistent per-account-and-client throttle survives API restarts. Only a
+    # one-way digest is stored; raw usernames and client addresses are not kept.
+    client_host = request.client.host if request.client else "unknown"
+    throttle_key = hashlib.sha256(
+        f"{data.username.strip().casefold()}|{client_host}".encode("utf-8")
+    ).hexdigest()
+    now = datetime.now(timezone.utc)
+    throttle = db.get(LoginThrottle, throttle_key)
+    if throttle and throttle.locked_until:
+        locked_until = throttle.locked_until
+        if locked_until.tzinfo is None:
+            locked_until = locked_until.replace(tzinfo=timezone.utc)
+        if locked_until > now:
+            raise HTTPException(status_code=429, detail="به‌دلیل تلاش‌های ناموفق، ورود موقتاً قفل شده است. بعداً دوباره تلاش کنید.")
+    user = db.scalar(select(User).where(User.username == data.username.strip()))
     # Always perform an Argon2 verification to reduce username enumeration timing differences.
     candidate_hash = user.password_hash if user else DUMMY_PASSWORD_HASH
     password_ok = verify_password(data.password, candidate_hash)
-    if not user or not password_ok:
-        raise HTTPException(status_code=401, detail="نام کاربری یا رمز عبور اشتباه است.")
-    if not user.is_active:
+    if not user or not password_ok or not user.is_active:
+        if throttle is None:
+            throttle = LoginThrottle(key=throttle_key, failed_attempts=0,
+                                     window_started_at=now, updated_at=now)
+            db.add(throttle)
+        window_started = throttle.window_started_at
+        if window_started.tzinfo is None:
+            window_started = window_started.replace(tzinfo=timezone.utc)
+        if now - window_started > timedelta(minutes=15):
+            throttle.failed_attempts = 0
+            throttle.window_started_at = now
+            throttle.locked_until = None
+        throttle.failed_attempts += 1
+        throttle.updated_at = now
+        if throttle.failed_attempts >= 5:
+            throttle.locked_until = now + timedelta(minutes=15)
+        db.add(AuditEvent(actor_user_id=None, action="login_failed",
+                          target_user_id=user.id if user else None))
+        db.commit()
+        if not user or not password_ok:
+            if throttle.failed_attempts >= 5:
+                raise HTTPException(status_code=429, detail="به‌دلیل تلاش‌های ناموفق، ورود موقتاً قفل شده است. ۱۵ دقیقه بعد دوباره تلاش کنید.")
+            raise HTTPException(status_code=401, detail="نام کاربری یا رمز عبور اشتباه است.")
         raise HTTPException(status_code=403, detail="این حساب غیرفعال است.")
+    if throttle:
+        db.delete(throttle)
     access_token = create_access_token(user, db)
     db.add(AuditEvent(actor_user_id=user.id, action="login_success"))
     db.commit()
