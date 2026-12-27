@@ -1084,7 +1084,13 @@ private fun MahdyarApp(context: Context) {
                 },
                 bottomBar = {
                     NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
-                        MainTab.values().filter { signedInUser.optString("role") in setOf("owner", "branch_manager", "accountant") || it != MainTab.REPORTS }.forEach { tab ->
+                        MainTab.values().filter { tab ->
+                            when (signedInUser.optString("role")) {
+                                "owner", "branch_manager", "accountant" -> true
+                                "staff" -> tab in setOf(MainTab.HOME, MainTab.OPERATIONS, MainTab.COMMUNICATIONS, MainTab.ACCOUNT)
+                                else -> tab in setOf(MainTab.HOME, MainTab.OPERATIONS, MainTab.COMMUNICATIONS, MainTab.ACCOUNT)
+                            }
+                        }.forEach { tab ->
                             NavigationBarItem(
                                 selected = selectedTab == tab,
                                 onClick = { selectedTab = tab },
