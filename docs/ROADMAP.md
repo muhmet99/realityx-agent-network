@@ -18,7 +18,7 @@ The target is a prompt-driven general-purpose automation platform hosted initial
 - [ ] Termux/PRoot installation verified on the user's device.
 - [ ] n8n npm 2.x compatibility verified on ARM64.
 - [ ] API ↔ n8n end-to-end execution verified on the phone.
-- [ ] CI result verified for the latest commits.
+- [ ] CI result verified for the latest runtime-control-plane commits.
 
 ## Phase 1 — Architecture and phone-host feasibility
 - [x] Define component ownership and request lifecycle.
@@ -42,11 +42,12 @@ The target is a prompt-driven general-purpose automation platform hosted initial
 - [x] Add versioned generic scenario definitions and immutable version history.
 - [x] Add schema constraints, dependency graph validation and export.
 - [x] Enforce human approval for high/critical risk definitions.
-- [ ] Add agent, run, step, approval and audit entities.
+- [x] Add durable run, step, approval and append-only audit entities with idempotent creation and pre-execution cancellation (execution adapter remains pending).
 - [ ] Add storage adapter: SQLite first, PostgreSQL target later.
 - [ ] Add user/project authorization model before enabling remote access.
 - [ ] Add health/readiness endpoints and structured logging.
-- [ ] Expand automated unit, API and integration tests.
+- [x] Add API lifecycle tests for run creation, approval/rejection, idempotency, cancellation and audit immutability.
+- [ ] Verify the new runtime tests in CI and add failure/concurrency integration coverage.
 
 ## Phase 4 — n8n orchestration foundation
 - [ ] Verify pinned n8n 2.x runtime on ARM64.
