@@ -18,6 +18,9 @@ def test_attendance_routes_are_registered():
         assert "/v1/assistant/commands/preview" in paths
         assert "/v1/assistant/commands/{command_id}/confirm" in paths
         assert "/v1/orders" in paths
+        assert "/v1/services" in paths
+        assert "/v1/services/{service_id}" in paths
+        assert "put" in paths["/v1/services/{service_id}"]
         assert "/v1/orders/{order_id}/receipt" in paths
         assert "/v1/inventory/stocktakes" in paths
 
