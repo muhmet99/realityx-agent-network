@@ -168,7 +168,7 @@ def attendance_timesheet(
     if user.role not in {"owner", "branch_manager", "accountant"}:
         raise HTTPException(status_code=403, detail="گزارش کارکرد برای نقش شما مجاز نیست.")
     require_branch(user, branch_id, db)
-    if end_date < start_date or (end_date - start_date).days > 31:
+    if end_date < start_date or (end_date - start_date).days > 30:
         raise HTTPException(status_code=422, detail="بازه گزارش باید بین ۱ تا ۳۱ روز باشد.")
     zone = ZoneInfo("Asia/Tehran")
     start_utc = datetime.combine(start_date, time.min, tzinfo=zone).astimezone(timezone.utc)
