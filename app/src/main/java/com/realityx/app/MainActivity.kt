@@ -2044,6 +2044,10 @@ private fun InventoryPanel(apiUrl: String, token: String, branches: List<BranchU
     var qty by remember { mutableStateOf("") }
     var kind by remember { mutableStateOf("in") }
     var items by remember { mutableStateOf(org.json.JSONArray()) }
+    var lowStockAlerts by remember { mutableStateOf(org.json.JSONArray()) }
+    var selectedStockId by remember { mutableStateOf(-1) }
+    var minimumQty by remember { mutableStateOf("0") }
+    var countedQty by remember { mutableStateOf("") }
     var targetBranch by remember { mutableStateOf("") }
     var transferItem by remember { mutableStateOf("") }
     var transferQuantity by remember { mutableStateOf("") }
@@ -2058,13 +2062,16 @@ private fun InventoryPanel(apiUrl: String, token: String, branches: List<BranchU
         scope.launch {
             try {
                 val data = withContext(Dispatchers.IO) {
-                    Pair(
+                    Triple(
                         apiRequest(apiUrl, "/v1/inventory?branch_id=$id", accessToken = token).optJSONArray("items") ?: org.json.JSONArray(),
-                        apiRequest(apiUrl, "/v1/inventory/transfers?branch_id=$id&limit=20", accessToken = token).optJSONArray("transfers") ?: org.json.JSONArray()
+                        apiRequest(apiUrl, "/v1/inventory/transfers?branch_id=$id&limit=20", accessToken = token).optJSONArray("transfers") ?: org.json.JSONArray(),
+                        apiRequest(apiUrl, "/v1/inventory/alerts?branch_id=$id", accessToken = token).optJSONArray("alerts") ?: org.json.JSONArray()
                     )
                 }
                 items = data.first
                 transfers = data.second
+                lowStockAlerts = data.third
+                if (selectedStockId < 0 && items.length() > 0) selectedStockId = items.optJSONObject(0)?.optInt("id") ?: -1
                 if (transferItem.isBlank() && items.length() > 0) transferItem = items.optJSONObject(0)?.optString("name").orEmpty()
                 message = "موجودی و سوابق انتقال به‌روز شد."
             } catch (e: Exception) { message = e.message ?: "خطا در دریافت موجودی" }
@@ -2080,7 +2087,61 @@ private fun InventoryPanel(apiUrl: String, token: String, branches: List<BranchU
                 Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 for (i in 0 until items.length()) {
                     val item = items.optJSONObject(i) ?: continue
-                    Text("${item.optString("name")} : ${item.optInt("quantity")} ${item.optString("unit")}")
+                    FilterChip(selected = selectedStockId == item.optInt("id"),
+                        onClick = {
+                            selectedStockId = item.optInt("id")
+                            countedQty = item.optString("quantity")
+                            minimumQty = item.optString("minimum_quantity", "0")
+                        }, label = { Text("${item.optString("name")} : ${item.optInt("quantity")} ${item.optString("unit")}") })
+                }
+                if (role in setOf("owner", "branch_manager", "warehouse") && selectedStockId > 0) {
+                    Divider()
+                    Text("انبارگردانی و حداقل موجودی", fontWeight = FontWeight.SemiBold)
+                    OutlinedTextField(minimumQty, { minimumQty = it.normalizedDigits().filter(Char::isDigit) },
+                        label = { Text("حداقل موجودی هشدار") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedButton(enabled = !busy && (minimumQty.toIntOrNull() ?: -1) >= 0,
+                        onClick = {
+                            val id = branch.normalizedDigits().toIntOrNull() ?: return@OutlinedButton
+                            scope.launch {
+                                busy = true
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        apiRequest(apiUrl, "/v1/inventory/items/$selectedStockId/minimum-stock", "PUT", token,
+                                            JSONObject().put("minimum_quantity", minimumQty.toInt()))
+                                    }
+                                    message = "حداقل موجودی ثبت شد."; refresh()
+                                } catch (e: Exception) { message = e.message ?: "ثبت حداقل موجودی ناموفق بود." }
+                                finally { busy = false }
+                            }
+                        }, modifier = Modifier.fillMaxWidth()) { Text("ذخیره حداقل موجودی") }
+                    OutlinedTextField(countedQty, { countedQty = it.normalizedDigits().filter(Char::isDigit) },
+                        label = { Text("تعداد واقعی شمارش‌شده") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    Button(enabled = !busy && (countedQty.toIntOrNull() ?: -1) >= 0,
+                        onClick = {
+                            val id = branch.normalizedDigits().toIntOrNull() ?: return@Button
+                            scope.launch {
+                                busy = true
+                                try {
+                                    val counts = org.json.JSONArray().put(JSONObject()
+                                        .put("item_id", selectedStockId).put("counted_quantity", countedQty.toInt()))
+                                    withContext(Dispatchers.IO) {
+                                        apiRequest(apiUrl, "/v1/inventory/stocktakes", "POST", token,
+                                            JSONObject().put("branch_id", id).put("note", "انبارگردانی از اپ مهدیار")
+                                                .put("items", counts))
+                                    }
+                                    message = "نتیجه انبارگردانی ثبت و موجودی اصلاح شد."; refresh()
+                                } catch (e: Exception) { message = e.message ?: "انبارگردانی ناموفق بود." }
+                                finally { busy = false }
+                            }
+                        }, modifier = Modifier.fillMaxWidth()) { Text("ثبت شمارش واقعی") }
+                }
+                if (lowStockAlerts.length() > 0) {
+                    Text("هشدار کمبود موجودی", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                    for (i in 0 until lowStockAlerts.length()) {
+                        val alert = lowStockAlerts.optJSONObject(i) ?: continue
+                        Text(alert.optString("name") + " • موجودی " + alert.optInt("quantity") +
+                            " • حداقل " + alert.optInt("minimum_quantity"))
+                    }
                 }
             }
         }
