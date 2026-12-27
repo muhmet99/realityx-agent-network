@@ -190,14 +190,121 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private data class PendingStaffMessage(
+    val key: String, val branchId: Int, val subject: String, val body: String,
+    val createdAt: Long, val status: String = "pending"
+)
+
+private object PendingStaffMessageQueue {
+    private const val PREFS = "mahdyar_pending_staff_messages"
+    private const val KEY_ALIAS = "mahdyar_pending_messages_aes_v1"
+    private const val IV = "queue_iv"
+    private const val DATA = "queue_data"
+
+    private fun secretKey(): javax.crypto.SecretKey {
+        val store = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val existing = store.getKey(KEY_ALIAS, null) as? javax.crypto.SecretKey
+        if (existing != null) return existing
+        val generator = javax.crypto.KeyGenerator.getInstance(
+            android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore"
+        )
+        generator.init(android.security.keystore.KeyGenParameterSpec.Builder(
+            KEY_ALIAS,
+            android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or
+                android.security.keystore.KeyProperties.PURPOSE_DECRYPT
+        ).setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setRandomizedEncryptionRequired(true).build())
+        return generator.generateKey()
+    }
+
+    @Synchronized
+    fun read(context: Context): List<PendingStaffMessage> {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val iv = prefs.getString(IV, null) ?: return emptyList()
+        val data = prefs.getString(DATA, null) ?: return emptyList()
+        return try {
+            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(javax.crypto.Cipher.DECRYPT_MODE, secretKey(),
+                javax.crypto.spec.GCMParameterSpec(128, android.util.Base64.decode(iv, android.util.Base64.NO_WRAP)))
+            val array = org.json.JSONArray(String(
+                cipher.doFinal(android.util.Base64.decode(data, android.util.Base64.NO_WRAP)), Charsets.UTF_8))
+            (0 until array.length()).mapNotNull { i ->
+                val row = array.optJSONObject(i) ?: return@mapNotNull null
+                val key = row.optString("key")
+                val branch = row.optInt("branch_id")
+                val subject = row.optString("subject")
+                val body = row.optString("body")
+                if (key.isBlank() || branch !in 1..9 || subject.isBlank() || body.isBlank()) null
+                else PendingStaffMessage(key, branch, subject, body, row.optLong("created_at"),
+                    row.optString("status", "pending"))
+            }
+        } catch (_: Exception) {
+            prefs.edit().clear().apply()
+            emptyList()
+        }
+    }
+
+    @Synchronized
+    fun write(context: Context, items: List<PendingStaffMessage>) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (items.isEmpty()) { prefs.edit().clear().apply(); return }
+        val array = org.json.JSONArray()
+        items.forEach { item ->
+            array.put(JSONObject().put("key", item.key).put("branch_id", item.branchId)
+                .put("subject", item.subject).put("body", item.body)
+                .put("created_at", item.createdAt).put("status", item.status))
+        }
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, secretKey())
+        val encrypted = cipher.doFinal(array.toString().toByteArray(Charsets.UTF_8))
+        prefs.edit().putString(IV, android.util.Base64.encodeToString(cipher.iv, android.util.Base64.NO_WRAP))
+            .putString(DATA, android.util.Base64.encodeToString(encrypted, android.util.Base64.NO_WRAP)).apply()
+    }
+
+    @Synchronized
+    fun enqueue(context: Context, item: PendingStaffMessage) {
+        write(context, read(context).filterNot { it.key == item.key } + item)
+    }
+}
+
+private class ApiHttpException(val statusCode: Int, message: String) : IllegalStateException(message)
+
+private fun syncPendingStaffMessages(context: Context, apiUrl: String, token: String): Pair<Int, List<PendingStaffMessage>> {
+    val items = PendingStaffMessageQueue.read(context)
+    if (items.isEmpty() || token.isBlank() || !isAllowedApiUrl(apiUrl)) return 0 to items
+    var synced = 0
+    val remaining = items.toMutableList()
+    for (item in items) {
+        if (item.status == "conflict") continue
+        try {
+            apiRequest(apiUrl, "/v1/internal/messages", "POST", token,
+                JSONObject().put("branch_id", item.branchId).put("subject", item.subject).put("body", item.body),
+                idempotencyKey = item.key)
+            remaining.removeAll { it.key == item.key }
+            synced++
+        } catch (e: ApiHttpException) {
+            if (e.statusCode in 400..499) {
+                val index = remaining.indexOfFirst { it.key == item.key }
+                if (index >= 0) remaining[index] = item.copy(status = "conflict")
+                continue
+            }
+            break
+        } catch (_: Exception) { break }
+    }
+    PendingStaffMessageQueue.write(context, remaining)
+    return synced to remaining
+}
+
 private fun apiRequest(baseUrl: String, path: String, method: String = "GET",
-    accessToken: String = "", body: JSONObject? = null): JSONObject {
+    accessToken: String = "", body: JSONObject? = null, idempotencyKey: String? = null): JSONObject {
     val connection = (URL(baseUrl.trimEnd('/') + path).openConnection() as HttpURLConnection).apply {
         requestMethod = method
         connectTimeout = 12_000
         readTimeout = 20_000
         setRequestProperty("Accept", "application/json")
         if (accessToken.isNotBlank()) setRequestProperty("Authorization", "Bearer $accessToken")
+        if (!idempotencyKey.isNullOrBlank()) setRequestProperty("Idempotency-Key", idempotencyKey)
         if (body != null) {
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
@@ -210,7 +317,7 @@ private fun apiRequest(baseUrl: String, path: String, method: String = "GET",
         val response = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
         if (code !in 200..299) {
             val detail = try { JSONObject(response).optString("detail") } catch (_: Exception) { "" }
-            throw IllegalStateException(detail.ifBlank { "خطای سرور ($code)" })
+            throw ApiHttpException(code, detail.ifBlank { "خطای سرور ($code)" })
         }
         return if (response.isBlank()) JSONObject() else JSONObject(response)
     } finally { connection.disconnect() }
@@ -4175,6 +4282,7 @@ private fun CommunicationsScreen(
     val phonePrefs = remember { context.getSharedPreferences("mahdyar", Context.MODE_PRIVATE) }
     var managerPhone by remember { mutableStateOf(phonePrefs.getString("manager_phone", "") ?: "") }
     var messages by remember { mutableStateOf(org.json.JSONArray()) }
+    var pendingMessages by remember { mutableStateOf(PendingStaffMessageQueue.read(context)) }
     var notifications by remember { mutableStateOf(org.json.JSONArray()) }
     var announcements by remember { mutableStateOf(org.json.JSONArray()) }
     var announcementAudit by remember { mutableStateOf(JSONObject()) }
@@ -4263,6 +4371,10 @@ private fun CommunicationsScreen(
         scope.launch {
             busy = true
             try {
+                val syncOutcome = withContext(Dispatchers.IO) {
+                    syncPendingStaffMessages(context, apiUrl, token)
+                }
+                pendingMessages = syncOutcome.second
                 val data = withContext(Dispatchers.IO) {
                     val m = apiRequest(apiUrl, "/v1/internal/messages", accessToken = token)
                     val a = apiRequest(apiUrl, "/v1/announcements", accessToken = token)
@@ -4281,7 +4393,7 @@ private fun CommunicationsScreen(
                     managerPhone = centralPhone
                     phonePrefs.edit().putString("manager_phone", centralPhone).apply()
                 }
-                status = "اطلاعات ارتباطات به‌روز شد"
+                status = if (syncOutcome.first > 0) "اطلاعات به‌روز شد؛ ${syncOutcome.first} پیام آفلاین ارسال شد." else "اطلاعات ارتباطات به‌روز شد"
             } catch (e: Exception) { status = e.message ?: "دریافت اطلاعات ناموفق بود" }
             finally { busy = false }
         }
@@ -4348,6 +4460,21 @@ private fun CommunicationsScreen(
             TextButton(onClick = { refresh() }, enabled = !busy) { Text("به‌روزرسانی") }
         }
         if (status.isNotBlank()) Text(status, color = MaterialTheme.colorScheme.secondary)
+        if (!isOwner && pendingMessages.isNotEmpty()) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("صف امن پیام‌های ارسال‌نشده • ${pendingMessages.size}", fontWeight = FontWeight.Bold)
+                    pendingMessages.forEach { item ->
+                        Text("${item.subject} • " + if (item.status == "conflict") "نیازمند بررسی" else "در انتظار اتصال")
+                    }
+                    Text("متن و شناسه ارسال با رمزنگاری دستگاه محافظت می‌شوند؛ هر پیام پس از اتصال با همان کلید یکتا ارسال می‌شود.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    OutlinedButton(onClick = { refresh() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                        Text("تلاش مجدد برای ارسال")
+                    }
+                }
+            }
+        }
 
         if (isOwner) {
             Card {
@@ -4527,12 +4654,29 @@ private fun CommunicationsScreen(
                             scope.launch {
                                 busy = true
                                 try {
-                                    withContext(Dispatchers.IO) {
-                                        apiRequest(apiUrl, "/v1/internal/messages", "POST", token,
-                                            JSONObject().put("branch_id", branchId.toIntOrNull() ?: branches.firstOrNull()?.number)
-                                                .put("subject", subject).put("body", body))
+                                    val requestKey = java.util.UUID.randomUUID().toString()
+                                    val requestBranch = branchId.toIntOrNull() ?: branches.firstOrNull()?.number ?: 1
+                                    val requestSubject = subject.trim()
+                                    val requestBody = body.trim()
+                                    try {
+                                        withContext(Dispatchers.IO) {
+                                            apiRequest(apiUrl, "/v1/internal/messages", "POST", token,
+                                                JSONObject().put("branch_id", requestBranch)
+                                                    .put("subject", requestSubject).put("body", requestBody),
+                                                idempotencyKey = requestKey)
+                                        }
+                                        subject = ""; body = ""
+                                        status = "گزارش شما همراه با نام شعبه برای مدیریت ارسال شد."
+                                    } catch (e: Exception) {
+                                        val retryable = e !is ApiHttpException || e.statusCode >= 500
+                                        if (!retryable) throw e
+                                        val pending = PendingStaffMessage(requestKey, requestBranch,
+                                            requestSubject, requestBody, System.currentTimeMillis())
+                                        withContext(Dispatchers.IO) { PendingStaffMessageQueue.enqueue(context, pending) }
+                                        pendingMessages = PendingStaffMessageQueue.read(context)
+                                        subject = ""; body = ""
+                                        status = "اتصال برقرار نیست؛ پیام در صف امن رمزنگاری‌شده ذخیره شد و پس از اتصال دوباره ارسال می‌شود."
                                     }
-                                    subject = ""; body = ""; status = "گزارش شما همراه با نام شعبه برای مدیریت ارسال شد."
                                     refresh()
                                 } catch (e: Exception) { status = e.message ?: "ارسال پیام ناموفق بود" }
                                 finally { busy = false }
