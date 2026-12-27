@@ -78,13 +78,13 @@ def open_cash_session(data: OpenSessionInput, user: User = Depends(current_user)
             "message": "موجودی آغازین باید با موجودی شمارش‌شده پایان شیفت قبل برابر باشد.",
             "previous_counted_balance_toman": int(previous.counted_balance_toman or 0),
         })
+    prior_cash_before_open = current_cash_on_hand(data.branch_id, db) if previous is None else 0
     row = CashSession(branch_id=data.branch_id, opened_by=user.id,
                       opening_balance_toman=data.opening_balance_toman)
     db.add(row)
     db.flush()
     if previous is None:
-        prior_cash = current_cash_on_hand(data.branch_id, db)
-        opening_difference = data.opening_balance_toman - prior_cash
+        opening_difference = data.opening_balance_toman - prior_cash_before_open
         if opening_difference:
             stamp = row.opened_at or datetime.now(timezone.utc)
             if stamp.tzinfo is None:
