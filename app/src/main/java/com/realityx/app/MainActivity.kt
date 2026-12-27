@@ -1395,6 +1395,20 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
         }
     }
 
+    LaunchedEffect(selectedUser, compensationRows) {
+        if (selectedUser.isNotBlank()) {
+            for (i in 0 until compensationRows.length()) {
+                val profile = compensationRows.optJSONObject(i) ?: continue
+                if (profile.optString("user_id") == selectedUser) {
+                    baseSalary = profile.optLong("monthly_base_toman").toString()
+                    allowance = profile.optLong("fixed_allowance_toman").toString()
+                    overtimeRate = profile.optLong("overtime_hourly_toman").toString()
+                    lateRate = profile.optLong("late_hourly_deduction_toman").toString()
+                    break
+                }
+            }
+        }
+    }
     LaunchedEffect(branchText, token) { refresh() }
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -2675,6 +2689,7 @@ private fun PayrollPanel(apiUrl: String, token: String, branchText: String) {
     var period by remember { mutableStateOf(LocalDate.now().toString().take(7)) }
     var note by remember { mutableStateOf("") }
     var payrollRows by remember { mutableStateOf(org.json.JSONArray()) }
+    var compensationRows by remember { mutableStateOf(org.json.JSONArray()) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("حقوق کارکنان فقط برای مالک و حسابدار قابل مشاهده است.") }
 
@@ -2692,6 +2707,7 @@ private fun PayrollPanel(apiUrl: String, token: String, branchText: String) {
                 staff = data.first.optJSONArray("staff") ?: org.json.JSONArray()
                 payrollRows = data.second.optJSONArray("payroll") ?: org.json.JSONArray()
                 val profiles = data.third.optJSONArray("compensation") ?: org.json.JSONArray()
+                compensationRows = profiles
                 if (selectedUser.isBlank() && staff.length() > 0) {
                     val first = staff.optJSONObject(0) ?: JSONObject()
                     selectedUser = first.optString("id")
