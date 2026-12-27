@@ -144,6 +144,15 @@ class WorkerHeartbeat(BaseModel):
     lease_seconds: int = Field(default=120, ge=30, le=900)
 
 
+class WorkerStepReport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: Literal["running", "succeeded", "failed"]
+    output: dict = Field(default_factory=dict)
+    error: str = Field(default="", max_length=2000)
+    worker_id: str = Field(min_length=1, max_length=120)
+    lease_token: str = Field(min_length=32, max_length=256)
+
+
 class ApprovalDecision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     decision: Literal["approved", "rejected"]
@@ -309,7 +318,7 @@ def heartbeat_run(run_id: str, payload: WorkerHeartbeat, worker_token: str | Non
     with _connect() as db:
         db.execute("BEGIN IMMEDIATE")
         run = _get_run_or_404(db, run_id)
-        if run["status"] != "leased" or run["worker_id"] != payload.worker_id:
+        if run["status"] not in {"leased", "running"} or run["worker_id"] != payload.worker_id:
             raise HTTPException(status_code=409, detail="Run is not leased to this worker")
         now = datetime.now(timezone.utc)
         if datetime.fromisoformat(run["lease_expires_at"]) <= now:
@@ -320,6 +329,89 @@ def heartbeat_run(run_id: str, payload: WorkerHeartbeat, worker_token: str | Non
         db.execute("UPDATE automation_runs SET lease_expires_at=?,updated_at=? WHERE id=?", (expires, now.isoformat(), run_id))
         _audit(db, run_id, "run.lease_heartbeat", payload.worker_id, {"lease_expires_at": expires, "lease_seconds": payload.lease_seconds})
         return {"run_id": run_id, "status": "leased", "lease_expires_at": expires}
+
+
+
+@router.post("/worker/{run_id}/steps/{step_id}/report")
+def report_step(
+    run_id: str,
+    step_id: str,
+    payload: WorkerStepReport,
+    worker_token: str | None = Header(default=None, alias="X-Realityx-Worker-Token"),
+):
+    _require_worker_token(worker_token)
+    encoded_output = json.dumps(payload.output, ensure_ascii=False, separators=(",", ":"))
+    if len(encoded_output.encode("utf-8")) > 32768:
+        raise HTTPException(status_code=413, detail="Step output exceeds the 32 KiB limit")
+    with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        run = _get_run_or_404(db, run_id)
+        if run["status"] not in {"leased", "running"} or run["worker_id"] != payload.worker_id:
+            raise HTTPException(status_code=409, detail="Run is not leased to this worker")
+        now = datetime.now(timezone.utc)
+        if not run["lease_expires_at"] or datetime.fromisoformat(run["lease_expires_at"]) <= now:
+            raise HTTPException(status_code=409, detail="Worker lease has expired; explicit recovery is required")
+        if not run["lease_token_hash"] or not hmac.compare_digest(run["lease_token_hash"], _lease_hash(payload.lease_token)):
+            raise HTTPException(status_code=403, detail="Invalid lease token")
+        step = db.execute(
+            "SELECT * FROM automation_run_steps WHERE run_id=? AND step_id=?", (run_id, step_id)
+        ).fetchone()
+        if step is None:
+            raise HTTPException(status_code=404, detail="Step not found")
+        current = step["status"]
+        if payload.status == "running":
+            if current == "running":
+                return {"run_id": run_id, "step_id": step_id, "status": "running", "attempt": step["attempt"]}
+            if current != "pending":
+                raise HTTPException(status_code=409, detail="Only pending steps can be started")
+            version = db.execute(
+                "SELECT spec_json FROM automation_scenario_versions WHERE scenario_id=? AND version=?",
+                (run["scenario_id"], run["scenario_version"]),
+            ).fetchone()
+            spec = json.loads(version["spec_json"]) if version else {}
+            spec_steps = {item["id"]: item for item in spec.get("steps", [])}
+            dependencies = spec_steps.get(step_id, {}).get("depends_on", [])
+            for dependency in dependencies:
+                dependency_row = db.execute(
+                    "SELECT status FROM automation_run_steps WHERE run_id=? AND step_id=?",
+                    (run_id, dependency),
+                ).fetchone()
+                if dependency_row is None or dependency_row["status"] != "succeeded":
+                    raise HTTPException(status_code=409, detail=f"Dependency '{dependency}' has not succeeded")
+            attempt = step["attempt"] + 1
+            db.execute(
+                "UPDATE automation_run_steps SET status='running',attempt=?,updated_at=? WHERE id=?",
+                (attempt, now.isoformat(), step["id"]),
+            )
+            db.execute("UPDATE automation_runs SET status='running',updated_at=? WHERE id=?", (now.isoformat(), run_id))
+            _audit(db, run_id, "step.started", payload.worker_id, {"step_id": step_id, "attempt": attempt})
+            return {"run_id": run_id, "step_id": step_id, "status": "running", "attempt": attempt}
+        if current == payload.status:
+            return {"run_id": run_id, "step_id": step_id, "status": current, "attempt": step["attempt"]}
+        if current != "running":
+            raise HTTPException(status_code=409, detail="Only running steps can be completed")
+        db.execute(
+            "UPDATE automation_run_steps SET status=?,output_json=?,error=?,updated_at=? WHERE id=?",
+            (payload.status, encoded_output, payload.error or None, now.isoformat(), step["id"]),
+        )
+        _audit(db, run_id, "step." + payload.status, payload.worker_id, {"step_id": step_id})
+        if payload.status == "failed":
+            db.execute("UPDATE automation_runs SET status='failed',error=?,updated_at=? WHERE id=?", (payload.error or "Step failed", now.isoformat(), run_id))
+            db.execute(
+                "UPDATE automation_run_steps SET status='blocked',updated_at=? WHERE run_id=? AND status='pending'",
+                (now.isoformat(), run_id),
+            )
+        else:
+            remaining = db.execute(
+                "SELECT COUNT(*) AS count FROM automation_run_steps WHERE run_id=? AND status!='succeeded'",
+                (run_id,),
+            ).fetchone()["count"]
+            if remaining == 0:
+                db.execute("UPDATE automation_runs SET status='succeeded',updated_at=? WHERE id=?", (now.isoformat(), run_id))
+                _audit(db, run_id, "run.succeeded", payload.worker_id, {})
+            else:
+                db.execute("UPDATE automation_runs SET status='running',updated_at=? WHERE id=?", (now.isoformat(), run_id))
+        return _run_detail(db, run_id)
 
 
 @router.get("")
