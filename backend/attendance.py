@@ -89,8 +89,10 @@ def record_attendance(data: AttendanceInput, user: User = Depends(current_user),
     if geofence is None:
         raise HTTPException(status_code=409, detail="محدوده حضور این شعبه هنوز تنظیم نشده است.")
     distance = distance_m(data.latitude, data.longitude, geofence.latitude, geofence.longitude)
-    if distance > geofence.radius_m:
-        raise HTTPException(status_code=403, detail="موقعیت شما خارج از محدوده مجاز شعبه است.")
+    if data.accuracy_m > min(100, max(15, geofence.radius_m / 2)):
+        raise HTTPException(status_code=422, detail="دقت GPS کافی نیست؛ چند لحظه بعد دوباره موقعیت را ثبت کنید.")
+    if distance + data.accuracy_m > geofence.radius_m:
+        raise HTTPException(status_code=403, detail="با درنظرگرفتن خطای GPS، موقعیت شما داخل محدوده مجاز شعبه تأیید نمی‌شود.")
     last = db.scalar(select(AttendanceEvent).where(
         AttendanceEvent.user_id == user.id, AttendanceEvent.branch_id == data.branch_id)
         .order_by(AttendanceEvent.created_at.desc(), AttendanceEvent.id.desc()).limit(1))
