@@ -15,7 +15,7 @@ jobs:
       - name: Install backend dependencies
         run: pip install -r backend/requirements.txt
       - name: Validate Python syntax
-        run: python -m py_compile backend/app.py backend/automation.py backend/test_automation.py backend/test_automation_api.py
+        run: python -m py_compile backend/app.py backend/automation.py backend/test_automation.py backend/test_automation_api.py backend/runtime.py backend/test_runtime_api.py
       - name: Test automation scenario validation
         working-directory: backend
         run: python -m unittest discover -v
