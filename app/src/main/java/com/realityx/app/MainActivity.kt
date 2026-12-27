@@ -194,7 +194,9 @@ private fun VoiceAssistantScreen(
     padding: PaddingValues,
     context: Context,
     apiUrl: String,
-    token: String
+    token: String,
+    branches: List<BranchUi>,
+    role: String
 ) {
     val scope = rememberCoroutineScope()
     var agentOptions by remember { mutableStateOf(listOf("general" to "دستیار عمومی")) }
@@ -227,6 +229,9 @@ private fun VoiceAssistantScreen(
     var status by remember { mutableStateOf("آماده") }
     var listening by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var commandBusy by remember { mutableStateOf(false) }
+    var commandPreview by remember { mutableStateOf(JSONObject()) }
+    var commandMessage by remember { mutableStateOf("") }
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
     var speechRecognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -251,6 +256,61 @@ private fun VoiceAssistantScreen(
             }
         } else {
             status = "برای فرمان صوتی باید اجازه میکروفون بدهید."
+        }
+    }
+
+    fun previewVoiceCommand() {
+        if (recognizedText.isBlank()) return
+        val match = Regex("شعبه\\s*([0-9۰-۹]+)").find(recognizedText)
+        val requestedBranch = match?.groupValues?.getOrNull(1)?.normalizedDigits()?.toIntOrNull()
+        val branchId = requestedBranch ?: if (branches.size == 1) branches.first().number else null
+        if (branchId == null || branchId !in 1..9) {
+            commandMessage = "شماره شعبه را در فرمان بگویید؛ مثلاً شعبه ۲."
+            return
+        }
+        scope.launch {
+            commandBusy = true
+            commandMessage = "در حال بررسی فرمان…"
+            try {
+                commandPreview = withContext(Dispatchers.IO) {
+                    apiRequest(apiUrl, "/v1/assistant/commands/preview", "POST", token,
+                        JSONObject().put("branch_id", branchId).put("command_text", recognizedText))
+                }
+                commandMessage = "پیش‌نمایش آماده است؛ تا تأیید شما هیچ تغییری ثبت نمی‌شود."
+            } catch (e: Exception) {
+                commandPreview = JSONObject()
+                commandMessage = e.message ?: "فرمان قابل تبدیل به عملیات امن نیست."
+            } finally { commandBusy = false }
+        }
+    }
+    fun confirmVoiceCommand() {
+        val id = commandPreview.optInt("id")
+        if (id <= 0) return
+        scope.launch {
+            commandBusy = true
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    apiRequest(apiUrl, "/v1/assistant/commands/$id/confirm", "POST", token, JSONObject())
+                }
+                commandMessage = "عملیات تأیید و ثبت شد. شماره ثبت: " + result.optInt("result_id")
+                commandPreview = JSONObject()
+            } catch (e: Exception) { commandMessage = e.message ?: "اجرای فرمان ناموفق بود." }
+            finally { commandBusy = false }
+        }
+    }
+    fun cancelVoiceCommand() {
+        val id = commandPreview.optInt("id")
+        if (id <= 0) return
+        scope.launch {
+            commandBusy = true
+            try {
+                withContext(Dispatchers.IO) {
+                    apiRequest(apiUrl, "/v1/assistant/commands/$id/cancel", "POST", token, JSONObject())
+                }
+                commandPreview = JSONObject()
+                commandMessage = "فرمان لغو شد و هیچ عملیاتی انجام نشد."
+            } catch (e: Exception) { commandMessage = e.message ?: "لغو فرمان ناموفق بود." }
+            finally { commandBusy = false }
         }
     }
 
@@ -395,6 +455,28 @@ private fun VoiceAssistantScreen(
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("فرمان شما", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                     Text(recognizedText)
+                    Button(enabled = !commandBusy, onClick = { previewVoiceCommand() },
+                        modifier = Modifier.fillMaxWidth()) { Text("پیش‌نمایش عملیات مالی با دستیار") }
+                }
+            }
+        }
+        if (commandMessage.isNotBlank()) {
+            Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(commandMessage)
+                    if (commandPreview.length() > 0) {
+                        val intentLabel = if (commandPreview.optString("intent") == "sale") "فروش" else "هزینه"
+                        Text("عملیات: $intentLabel • شعبه ${commandPreview.optInt("branch_id")}")
+                        Text("مبلغ: ${commandPreview.optLong("amount_toman")} تومان")
+                        Text("روش پرداخت: " + if (commandPreview.optString("payment_method") == "cash") "نقدی" else "کارت‌خوان")
+                        Text(commandPreview.optString("description"))
+                        Text("با تأیید شما سند مالی ایجاد می‌شود.", fontWeight = FontWeight.SemiBold)
+                        Button(enabled = !commandBusy, onClick = { confirmVoiceCommand() },
+                            modifier = Modifier.fillMaxWidth()) { Text("تأیید و اجرای عملیات") }
+                        OutlinedButton(enabled = !commandBusy, onClick = { cancelVoiceCommand() },
+                            modifier = Modifier.fillMaxWidth()) { Text("لغو؛ بدون ثبت عملیات") }
+                    }
                 }
             }
         }
@@ -550,7 +632,7 @@ private fun MahdyarApp(context: Context) {
                                 }
                             }
                         })
-                    MainTab.VOICE -> VoiceAssistantScreen(padding, context, apiUrl, token)
+                    MainTab.VOICE -> VoiceAssistantScreen(padding, context, apiUrl, token, branches, signedInUser.optString("role"))
                     MainTab.BRANCHES -> BranchesScreen(padding, branches)
                     MainTab.COMMUNICATIONS -> CommunicationsScreen(padding, apiUrl, token, signedInUser.optString("role"), branches)
                     MainTab.OPERATIONS -> OperationsScreen(padding, apiUrl, token, branches, signedInUser.optString("role")) {
