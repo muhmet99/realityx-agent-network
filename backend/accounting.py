@@ -1,4 +1,5 @@
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timezone
+from zoneinfo import ZoneInfo
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -40,6 +41,23 @@ class JournalLine(Base):
     description: Mapped[str] = mapped_column(String(250), default="")
     debit_toman: Mapped[int] = mapped_column(Integer, default=0)
     credit_toman: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class BankReconciliation(Base):
+    __tablename__ = "bank_reconciliations"
+    __table_args__ = (UniqueConstraint("branch_id", "terminal_code", "start_date", "end_date",
+                                       name="uq_bank_reconciliation_period"),)
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    branch_id: Mapped[int] = mapped_column(ForeignKey("branches.id"), index=True)
+    terminal_code: Mapped[str] = mapped_column(String(80), nullable=False)
+    start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    end_date: Mapped[date] = mapped_column(Date, nullable=False)
+    expected_toman: Mapped[int] = mapped_column(Integer, nullable=False)
+    statement_toman: Mapped[int] = mapped_column(Integer, nullable=False)
+    reference: Mapped[str] = mapped_column(String(120), default="")
+    note: Mapped[str] = mapped_column(String(500), default="")
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
 class AccountingPeriodClose(Base):
@@ -258,6 +276,75 @@ def reverse_journal(journal_id: int, data: JournalReversalInput,
         "total_debit_toman": sum(line.credit_toman for line in original_lines),
         "total_credit_toman": sum(line.debit_toman for line in original_lines),
     }
+
+
+class BankReconciliationInput(BaseModel):
+    branch_id: int = Field(ge=1, le=9)
+    terminal_code: str = Field(min_length=2, max_length=80)
+    start_date: date
+    end_date: date
+    statement_toman: int = Field(ge=0, le=1_000_000_000_000)
+    reference: str = Field(default="", max_length=120)
+    note: str = Field(default="", max_length=500)
+
+
+@router.post("/bank-reconciliations", status_code=201)
+def create_bank_reconciliation(data: BankReconciliationInput,
+                               user: User = Depends(current_user), db: Session = Depends(get_db)):
+    accounting_access(user, data.branch_id, db)
+    if user.role not in {"owner", "accountant"}:
+        raise HTTPException(status_code=403, detail="فقط مالک یا حسابدار مجاز به تطبیق کارت‌خوان است.")
+    if data.end_date < data.start_date or (data.end_date - data.start_date).days > 93:
+        raise HTTPException(status_code=422, detail="بازه تطبیق باید معتبر و حداکثر ۹۳ روز باشد.")
+    from business import Sale
+    tehran = ZoneInfo("Asia/Tehran")
+    start_at = datetime.combine(data.start_date, time.min, tzinfo=tehran).astimezone(timezone.utc)
+    end_at = datetime.combine(data.end_date + __import__("datetime").timedelta(days=1),
+                              time.min, tzinfo=tehran).astimezone(timezone.utc)
+    expected = int(db.scalar(select(func.coalesce(func.sum(Sale.amount_toman), 0)).where(
+        Sale.branch_id == data.branch_id,
+        Sale.payment_method == "card",
+        Sale.created_at >= start_at,
+        Sale.created_at < end_at,
+    )) or 0)
+    duplicate = db.scalar(select(BankReconciliation.id).where(
+        BankReconciliation.branch_id == data.branch_id,
+        BankReconciliation.terminal_code == data.terminal_code.strip(),
+        BankReconciliation.start_date == data.start_date,
+        BankReconciliation.end_date == data.end_date,
+    ).limit(1))
+    if duplicate is not None:
+        raise HTTPException(status_code=409, detail="برای این پایانه و بازه قبلاً تطبیق ثبت شده است.")
+    row = BankReconciliation(
+        branch_id=data.branch_id, terminal_code=data.terminal_code.strip(),
+        start_date=data.start_date, end_date=data.end_date, expected_toman=expected,
+        statement_toman=data.statement_toman, reference=data.reference.strip(),
+        note=data.note.strip(), created_by=user.id,
+    )
+    db.add(row)
+    db.add(AuditEvent(actor_user_id=user.id, action="bank_reconciliation_created"))
+    db.commit()
+    return {"id": row.id, "branch_id": row.branch_id, "terminal_code": row.terminal_code,
+            "start_date": row.start_date.isoformat(), "end_date": row.end_date.isoformat(),
+            "expected_toman": row.expected_toman, "statement_toman": row.statement_toman,
+            "difference_toman": row.statement_toman - row.expected_toman,
+            "status": "matched" if row.statement_toman == row.expected_toman else "difference"}
+
+
+@router.get("/bank-reconciliations")
+def list_bank_reconciliations(branch_id: int = Query(ge=1, le=9),
+                              user: User = Depends(current_user), db: Session = Depends(get_db)):
+    accounting_access(user, branch_id, db)
+    rows = db.scalars(select(BankReconciliation).where(
+        BankReconciliation.branch_id == branch_id
+    ).order_by(BankReconciliation.end_date.desc(), BankReconciliation.id.desc()).limit(100)).all()
+    return {"branch_id": branch_id, "reconciliations": [{
+        "id": row.id, "terminal_code": row.terminal_code,
+        "start_date": row.start_date.isoformat(), "end_date": row.end_date.isoformat(),
+        "expected_toman": row.expected_toman, "statement_toman": row.statement_toman,
+        "difference_toman": row.statement_toman - row.expected_toman,
+        "reference": row.reference, "note": row.note, "created_at": row.created_at.isoformat(),
+    } for row in rows]}
 
 
 @router.get("/period-closes")
