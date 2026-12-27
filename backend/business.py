@@ -400,6 +400,8 @@ def confirm_assistant_command(command_id: int, user: User = Depends(current_user
     if command.intent == "sale":
         if user.role not in {"owner", "branch_manager"}:
             raise HTTPException(status_code=403, detail="اجرای فرمان صوتی فروش فقط برای مدیر مجاز است.")
+        if payload["payment_method"] == "cash":
+            require_open_cash_session(command.branch_id, db)
         row = Sale(branch_id=command.branch_id, created_by=user.id,
             amount_toman=payload["amount_toman"], payment_method=payload["payment_method"],
             description=payload["description"])
@@ -695,6 +697,8 @@ def update_sale_order_status(order_id: int, data: SaleOrderStatusInput,
     if order.status in {"completed", "cancelled"}:
         raise HTTPException(status_code=409, detail="سفارش نهایی شده و تغییر وضعیت آن مجاز نیست.")
     if data.status == "completed":
+        if data.payment_method == "cash":
+            require_open_cash_session(order.branch_id, db)
         if data.payment_method is None:
             raise HTTPException(status_code=422, detail="روش پرداخت هنگام تکمیل سفارش الزامی است.")
         if order.sale_id is not None:
@@ -730,6 +734,8 @@ def create_sale(data: SaleInput, user: User = Depends(current_user), db: Session
     if user.role not in {"owner", "branch_manager"}:
         raise HTTPException(status_code=403,
             detail="ثبت فروش مستقیم فقط برای مدیر مجاز است؛ کارکنان باید از سفارش با تعرفه مصوب استفاده کنند.")
+    if data.payment_method == "cash":
+        require_open_cash_session(data.branch_id, db)
     sale = Sale(branch_id=data.branch_id, created_by=user.id, amount_toman=data.amount_toman,
                 payment_method=data.payment_method, description=data.description.strip())
     db.add(sale)
@@ -756,6 +762,8 @@ def create_expense(data: ExpenseInput, user: User = Depends(current_user), db: S
     require_branch(user, data.branch_id, db)
     if user.role not in {"owner", "branch_manager", "accountant"}:
         raise HTTPException(status_code=403, detail="ثبت هزینه برای نقش شما مجاز نیست.")
+    if data.payment_method == "cash":
+        require_open_cash_session(data.branch_id, db)
     if data.payment_method == "cash" and data.amount_toman > current_cash_on_hand(data.branch_id, db):
         raise HTTPException(status_code=409, detail="موجودی نقدی صندوق برای پرداخت این هزینه کافی نیست.")
     expense = Expense(branch_id=data.branch_id, created_by=user.id, amount_toman=data.amount_toman,
@@ -783,6 +791,16 @@ def create_expense(data: ExpenseInput, user: User = Depends(current_user), db: S
     return {"id": expense.id, "branch_id": expense.branch_id, "amount_toman": expense.amount_toman,
             "payment_method": expense.payment_method, "category": expense.category,
             "created_at": expense.created_at.isoformat()}
+
+
+def require_open_cash_session(branch_id: int, db: Session):
+    # Lazy import avoids the business <-> cash_sessions module cycle.
+    from cash_sessions import CashSession
+    session = db.scalar(select(CashSession).where(
+        CashSession.branch_id == branch_id, CashSession.status == "open").with_for_update())
+    if session is None:
+        raise HTTPException(status_code=409, detail="برای عملیات نقدی ابتدا باید شیفت صندوق شعبه باز شود.")
+    return session
 
 
 def current_cash_on_hand(branch_id: int, db: Session) -> int:
@@ -822,6 +840,7 @@ def create_cash_movement(data: CashMovementInput, user: User = Depends(current_u
     require_branch(user, data.branch_id, db)
     if user.role not in {"owner", "branch_manager", "accountant"}:
         raise HTTPException(status_code=403, detail="ثبت واریز و برداشت برای نقش شما مجاز نیست.")
+    require_open_cash_session(data.branch_id, db)
     if data.movement_type == "withdrawal":
         available = current_cash_on_hand(data.branch_id, db)
         if data.amount_toman > available:
