@@ -29,6 +29,43 @@ class Sale(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
 
 
+class ServiceCatalog(Base):
+    __tablename__ = "service_catalog"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    branch_id: Mapped[int | None] = mapped_column(ForeignKey("branches.id"), nullable=True, index=True)
+    title: Mapped[str] = mapped_column(String(120), index=True)
+    unit: Mapped[str] = mapped_column(String(24), default="خدمت")
+    price_toman: Mapped[int] = mapped_column(Integer)
+    is_active: Mapped[bool] = mapped_column(default=True, index=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class SaleOrder(Base):
+    __tablename__ = "sale_orders"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    branch_id: Mapped[int] = mapped_column(ForeignKey("branches.id"), index=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    status: Mapped[str] = mapped_column(String(16), default="draft", index=True)
+    total_toman: Mapped[int] = mapped_column(Integer, default=0)
+    payment_method: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    description: Mapped[str] = mapped_column(String(500), default="")
+    sale_id: Mapped[int | None] = mapped_column(ForeignKey("sales.id"), nullable=True, unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class SaleOrderLine(Base):
+    __tablename__ = "sale_order_lines"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("sale_orders.id"), index=True)
+    service_id: Mapped[int | None] = mapped_column(ForeignKey("service_catalog.id"), nullable=True)
+    title: Mapped[str] = mapped_column(String(120))
+    quantity: Mapped[int] = mapped_column(Integer)
+    unit_price_toman: Mapped[int] = mapped_column(Integer)
+    line_total_toman: Mapped[int] = mapped_column(Integer)
+
+
 class Expense(Base):
     __tablename__ = "expenses"
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
@@ -115,6 +152,31 @@ class SaleInput(BaseModel):
     description: str = Field(default="", max_length=500)
 
 
+class ServiceInput(BaseModel):
+    branch_id: int | None = Field(default=None, ge=1, le=9)
+    title: str = Field(min_length=2, max_length=120)
+    unit: str = Field(default="خدمت", min_length=1, max_length=24)
+    price_toman: int = Field(ge=0, le=1_000_000_000_000)
+
+
+class OrderLineInput(BaseModel):
+    service_id: int | None = None
+    title: str | None = Field(default=None, min_length=2, max_length=120)
+    quantity: int = Field(gt=0, le=100_000)
+    unit_price_toman: int | None = Field(default=None, ge=0, le=1_000_000_000)
+
+
+class SaleOrderInput(BaseModel):
+    branch_id: int = Field(ge=1, le=9)
+    lines: list[OrderLineInput] = Field(min_length=1, max_length=100)
+    description: str = Field(default="", max_length=500)
+
+
+class SaleOrderStatusInput(BaseModel):
+    status: Literal["confirmed", "completed", "cancelled"]
+    payment_method: Literal["cash", "card"] | None = None
+
+
 class ExpenseInput(BaseModel):
     branch_id: int = Field(ge=1, le=9)
     amount_toman: int = Field(gt=0, le=1_000_000_000_000)
@@ -161,6 +223,158 @@ def list_branches(user: User = Depends(current_user), db: Session = Depends(get_
         query = query.where(Branch.id.in_(allowed))
     branches = db.scalars(query).all()
     return {"branches": [{"id": b.id, "name": b.name} for b in branches]}
+
+
+@router.get("/services")
+def list_services(branch_id: int = Query(ge=1, le=9),
+                  user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_branch(user, branch_id, db)
+    rows = db.scalars(select(ServiceCatalog).where(
+        ServiceCatalog.is_active.is_(True),
+        (ServiceCatalog.branch_id.is_(None)) | (ServiceCatalog.branch_id == branch_id)
+    ).order_by(ServiceCatalog.title)).all()
+    return {"services": [{"id": x.id, "branch_id": x.branch_id, "title": x.title,
+        "unit": x.unit, "price_toman": x.price_toman} for x in rows]}
+
+
+@router.post("/services", status_code=201)
+def create_service(data: ServiceInput, user: User = Depends(current_user),
+                   db: Session = Depends(get_db)):
+    if user.role not in {"owner", "branch_manager", "accountant"}:
+        raise HTTPException(status_code=403, detail="مدیریت تعرفه خدمات برای نقش شما مجاز نیست.")
+    if data.branch_id is not None:
+        require_branch(user, data.branch_id, db)
+    row = ServiceCatalog(branch_id=data.branch_id, title=data.title.strip(),
+        unit=data.unit.strip(), price_toman=data.price_toman, created_by=user.id)
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "branch_id": row.branch_id, "title": row.title,
+        "unit": row.unit, "price_toman": row.price_toman}
+
+
+@router.post("/orders", status_code=201)
+def create_sale_order(data: SaleOrderInput, user: User = Depends(current_user),
+                      db: Session = Depends(get_db)):
+    require_branch(user, data.branch_id, db)
+    if user.role not in {"owner", "branch_manager", "staff"}:
+        raise HTTPException(status_code=403, detail="ثبت سفارش برای نقش شما مجاز نیست.")
+    order = SaleOrder(branch_id=data.branch_id, created_by=user.id,
+        description=data.description.strip(), status="draft")
+    db.add(order)
+    db.flush()
+    total = 0
+    for line in data.lines:
+        title = (line.title or "").strip()
+        unit_price = line.unit_price_toman
+        service_id = line.service_id
+        if service_id is not None:
+            service = db.get(ServiceCatalog, service_id)
+            if service is None or not service.is_active or (
+                service.branch_id is not None and service.branch_id != data.branch_id
+            ):
+                raise HTTPException(status_code=404, detail="تعرفه خدمت پیدا نشد یا برای این شعبه فعال نیست.")
+            if title and title != service.title:
+                raise HTTPException(status_code=422, detail="عنوان خدمت با تعرفه انتخاب‌شده مطابقت ندارد.")
+            title = service.title
+            if unit_price is None:
+                unit_price = service.price_toman
+        if not title or unit_price is None:
+            raise HTTPException(status_code=422, detail="برای هر ردیف، عنوان خدمت و قیمت واحد لازم است.")
+        line_total = line.quantity * unit_price
+        if line_total > 1_000_000_000_000:
+            raise HTTPException(status_code=422, detail="مبلغ ردیف از سقف مجاز بیشتر است.")
+        total += line_total
+        if total > 1_000_000_000_000:
+            raise HTTPException(status_code=422, detail="مبلغ سفارش از سقف مجاز بیشتر است.")
+        db.add(SaleOrderLine(order_id=order.id, service_id=service_id, title=title,
+            quantity=line.quantity, unit_price_toman=unit_price, line_total_toman=line_total))
+    order.total_toman = total
+    db.commit()
+    return {"id": order.id, "branch_id": order.branch_id, "status": order.status,
+        "total_toman": order.total_toman, "created_at": order.created_at.isoformat()}
+
+
+def _order_payload(order: SaleOrder, db: Session):
+    lines = db.scalars(select(SaleOrderLine).where(
+        SaleOrderLine.order_id == order.id).order_by(SaleOrderLine.id)).all()
+    return {"id": order.id, "branch_id": order.branch_id, "created_by": order.created_by,
+        "status": order.status, "total_toman": order.total_toman,
+        "payment_method": order.payment_method, "description": order.description,
+        "sale_id": order.sale_id, "created_at": order.created_at.isoformat(),
+        "lines": [{"id": x.id, "service_id": x.service_id, "title": x.title,
+            "quantity": x.quantity, "unit_price_toman": x.unit_price_toman,
+            "line_total_toman": x.line_total_toman} for x in lines]}
+
+
+@router.get("/orders")
+def list_sale_orders(branch_id: int = Query(ge=1, le=9),
+                     status: Literal["draft", "confirmed", "completed", "cancelled"] | None = None,
+                     limit: int = Query(default=50, ge=1, le=200),
+                     user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_branch(user, branch_id, db)
+    query = select(SaleOrder).where(SaleOrder.branch_id == branch_id)
+    if user.role not in {"owner", "branch_manager", "accountant"}:
+        query = query.where(SaleOrder.created_by == user.id)
+    if status:
+        query = query.where(SaleOrder.status == status)
+    rows = db.scalars(query.order_by(SaleOrder.created_at.desc(), SaleOrder.id.desc()).limit(limit)).all()
+    return {"orders": [_order_payload(x, db) for x in rows]}
+
+
+@router.get("/orders/{order_id}")
+def get_sale_order(order_id: int, user: User = Depends(current_user),
+                   db: Session = Depends(get_db)):
+    order = db.get(SaleOrder, order_id)
+    if order is None:
+        raise HTTPException(status_code=404, detail="سفارش پیدا نشد.")
+    require_branch(user, order.branch_id, db)
+    if user.role not in {"owner", "branch_manager", "accountant"} and order.created_by != user.id:
+        raise HTTPException(status_code=403, detail="دسترسی به این سفارش مجاز نیست.")
+    return _order_payload(order, db)
+
+
+@router.patch("/orders/{order_id}")
+def update_sale_order_status(order_id: int, data: SaleOrderStatusInput,
+                             user: User = Depends(current_user), db: Session = Depends(get_db)):
+    order = db.scalar(select(SaleOrder).where(SaleOrder.id == order_id).with_for_update())
+    if order is None:
+        raise HTTPException(status_code=404, detail="سفارش پیدا نشد.")
+    require_branch(user, order.branch_id, db)
+    if data.status == "cancelled":
+        if user.role not in {"owner", "branch_manager", "accountant"} and order.created_by != user.id:
+            raise HTTPException(status_code=403, detail="لغو این سفارش برای شما مجاز نیست.")
+    elif user.role not in {"owner", "branch_manager", "accountant"}:
+        raise HTTPException(status_code=403, detail="تغییر وضعیت نهایی سفارش برای نقش شما مجاز نیست.")
+    if order.status in {"completed", "cancelled"}:
+        raise HTTPException(status_code=409, detail="سفارش نهایی شده و تغییر وضعیت آن مجاز نیست.")
+    if data.status == "completed":
+        if data.payment_method is None:
+            raise HTTPException(status_code=422, detail="روش پرداخت هنگام تکمیل سفارش الزامی است.")
+        if order.sale_id is not None:
+            raise HTTPException(status_code=409, detail="برای این سفارش قبلاً فروش ثبت شده است.")
+        sale = Sale(branch_id=order.branch_id, created_by=user.id,
+            amount_toman=order.total_toman, payment_method=data.payment_method,
+            description=f"سفارش #{order.id} - {order.description}".strip(" -"))
+        db.add(sale)
+        db.flush()
+        payment_account = "1000" if data.payment_method == "cash" else "1010"
+        stamp = sale.created_at or datetime.now(timezone.utc)
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        post_source_journal(db, branch_id=sale.branch_id,
+            entry_date=stamp.astimezone(ZoneInfo("Asia/Tehran")).date(),
+            description=f"فروش سفارش #{order.id}", created_by=user.id,
+            source_key=f"sale:{sale.id}", lines=[
+                (payment_account, "دریافت وجه فروش", sale.amount_toman, 0),
+                ("4000", "درآمد خدمات", 0, sale.amount_toman)])
+        order.sale_id = sale.id
+        order.payment_method = data.payment_method
+    order.status = data.status
+    order.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(order)
+    return _order_payload(order, db)
 
 
 @router.post("/sales", status_code=201)
