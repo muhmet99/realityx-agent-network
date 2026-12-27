@@ -322,15 +322,19 @@ def heartbeat_run(run_id: str, payload: WorkerHeartbeat, worker_token: str | Non
         if run["status"] not in {"leased", "running"} or run["worker_id"] != payload.worker_id:
             raise HTTPException(status_code=409, detail="Run is not leased to this worker")
         now = datetime.now(timezone.utc)
-        if datetime.fromisoformat(run["lease_expires_at"]) <= now:
+        if not run["lease_expires_at"] or datetime.fromisoformat(run["lease_expires_at"]) <= now:
             raise HTTPException(status_code=409, detail="Worker lease has expired; explicit recovery is required")
         if not run["lease_token_hash"] or not hmac.compare_digest(run["lease_token_hash"], _lease_hash(payload.lease_token)):
             raise HTTPException(status_code=403, detail="Invalid lease token")
         expires = (now + timedelta(seconds=payload.lease_seconds)).isoformat()
         db.execute("UPDATE automation_runs SET lease_expires_at=?,updated_at=? WHERE id=?", (expires, now.isoformat(), run_id))
         _audit(db, run_id, "run.lease_heartbeat", payload.worker_id, {"lease_expires_at": expires, "lease_seconds": payload.lease_seconds})
-        return {"run_id": run_id, "status": "leased", "lease_expires_at": expires}
-
+        return {
+            "run_id": run_id,
+            "status": run["status"],
+            "lease_expires_at": expires,
+            "cancel_requested": bool(run["cancel_requested_at"]),
+        }
 
 
 @router.post("/worker/{run_id}/steps/{step_id}/report")
@@ -361,6 +365,8 @@ def report_step(
             raise HTTPException(status_code=404, detail="Step not found")
         current = step["status"]
         if payload.status == "running":
+            if run["cancel_requested_at"] and current != "running":
+                raise HTTPException(status_code=409, detail="Run cancellation has been requested; do not start another step")
             if current == "running":
                 return {"run_id": run_id, "step_id": step_id, "status": "running", "attempt": step["attempt"]}
             if current != "pending":
@@ -402,6 +408,23 @@ def report_step(
                 "UPDATE automation_run_steps SET status='blocked',updated_at=? WHERE run_id=? AND status='pending'",
                 (now.isoformat(), run_id),
             )
+        elif run["cancel_requested_at"]:
+            active = db.execute(
+                "SELECT COUNT(*) AS count FROM automation_run_steps WHERE run_id=? AND status='running'",
+                (run_id,),
+            ).fetchone()["count"]
+            if active == 0:
+                db.execute(
+                    "UPDATE automation_run_steps SET status='cancelled',updated_at=? WHERE run_id=? AND status IN ('pending','blocked','awaiting_approval')",
+                    (now.isoformat(), run_id),
+                )
+                db.execute(
+                    "UPDATE automation_runs SET status='cancelled',lease_token_hash=NULL,lease_expires_at=NULL,updated_at=? WHERE id=?",
+                    (now.isoformat(), run_id),
+                )
+                _audit(db, run_id, "run.cancelled", payload.worker_id, {"acknowledged_after_step": step_id})
+            else:
+                db.execute("UPDATE automation_runs SET status='running',updated_at=? WHERE id=?", (now.isoformat(), run_id))
         else:
             remaining = db.execute(
                 "SELECT COUNT(*) AS count FROM automation_run_steps WHERE run_id=? AND status!='succeeded'",
@@ -489,6 +512,46 @@ def decide_approval(run_id: str, approval_id: str, decision: ApprovalDecision):
                 (now, run_id),
             )
             _audit(db, run_id, "run.approvals_satisfied", decision.decided_by, {})
+        return _run_detail(db, run_id)
+
+
+
+
+@router.post("/worker/{run_id}/cancel-ack")
+def acknowledge_cancellation(
+    run_id: str,
+    payload: WorkerHeartbeat,
+    worker_token: str | None = Header(default=None, alias="X-Realityx-Worker-Token"),
+):
+    _require_worker_token(worker_token)
+    with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        run = _get_run_or_404(db, run_id)
+        if run["status"] not in {"leased", "running"} or run["worker_id"] != payload.worker_id:
+            raise HTTPException(status_code=409, detail="Run is not leased to this worker")
+        if not run["cancel_requested_at"]:
+            raise HTTPException(status_code=409, detail="No cancellation has been requested")
+        now = datetime.now(timezone.utc)
+        if not run["lease_expires_at"] or datetime.fromisoformat(run["lease_expires_at"]) <= now:
+            raise HTTPException(status_code=409, detail="Worker lease has expired")
+        if not run["lease_token_hash"] or not hmac.compare_digest(run["lease_token_hash"], _lease_hash(payload.lease_token)):
+            raise HTTPException(status_code=403, detail="Invalid lease token")
+        active = db.execute(
+            "SELECT COUNT(*) AS count FROM automation_run_steps WHERE run_id=? AND status='running'",
+            (run_id,),
+        ).fetchone()["count"]
+        if active:
+            raise HTTPException(status_code=409, detail="Worker must report all active steps stopped before acknowledging cancellation")
+        db.execute(
+            "UPDATE automation_run_steps SET status='cancelled',updated_at=? WHERE run_id=? AND status IN ('pending','blocked','awaiting_approval')",
+            (now.isoformat(), run_id),
+        )
+        db.execute(
+            "UPDATE automation_runs SET status='cancelled',lease_token_hash=NULL,lease_expires_at=NULL,updated_at=? WHERE id=?",
+            (now.isoformat(), run_id),
+        )
+        db.execute("UPDATE automation_approvals SET status='cancelled',decided_at=? WHERE run_id=? AND status='pending'", (now.isoformat(), run_id))
+        _audit(db, run_id, "run.cancelled", payload.worker_id, {"acknowledged": True})
         return _run_detail(db, run_id)
 
 
