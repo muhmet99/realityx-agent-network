@@ -1,4 +1,5 @@
 import json, os, sqlite3, uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 import httpx
@@ -25,8 +26,17 @@ AGENTS=[
 app=FastAPI(title="REALITYX API",version="0.2.0")
 origins=[x.strip() for x in os.getenv("REALITYX_ALLOWED_ORIGINS","http://localhost:8000").split(",") if x.strip()]
 app.add_middleware(CORSMiddleware,allow_origins=origins,allow_credentials=False,allow_methods=["GET","POST"],allow_headers=["Content-Type"])
+@contextmanager
 def conn():
- c=sqlite3.connect(DB); c.row_factory=sqlite3.Row; return c
+ c=sqlite3.connect(DB); c.row_factory=sqlite3.Row
+ try:
+  yield c
+  c.commit()
+ except Exception:
+  c.rollback()
+  raise
+ finally:
+  c.close()
 @app.on_event("startup")
 def startup():
  with conn() as c:
