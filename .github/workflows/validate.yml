@@ -1,0 +1,27 @@
+name: REALITYX validation
+on:
+  push:
+    branches: ["realityx/n8n-local-first"]
+  pull_request:
+    branches: ["main"]
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate Python syntax
+        run: python -m py_compile backend/app.py
+      - name: Validate JSON assets
+        run: |
+          python -c "import json; json.load(open('backend/scenarios.json', encoding='utf-8'))"
+          python -c "import json; json.load(open('n8n/workflows/realityx-simulation-intake.json', encoding='utf-8'))"
+          python -c "import json; json.load(open('n8n/workflows/realityx-simulation-turn.json', encoding='utf-8'))"
+      - name: Validate Docker Compose configuration
+        run: |
+          cp .env.example .env
+          sed -i 's/CHANGE_ME_LONG_RANDOM/ci-only-random-secret-123456789/g' .env
+          sed -i 's/CHANGE_ME_32_PLUS_RANDOM_CHARACTERS/ci-only-encryption-key-12345678901234567890/g' .env
+          docker compose config --quiet
