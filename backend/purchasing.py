@@ -165,10 +165,12 @@ def supplier_balance(supplier_id: int, branch_id: int = Query(ge=1, le=9),
         PurchaseReturn.branch_id == branch_id, PurchaseReturn.supplier_id == supplier_id)) or 0)
     payments = int(db.scalar(select(func.coalesce(func.sum(SupplierPayment.amount_toman), 0)).where(
         SupplierPayment.branch_id == branch_id, SupplierPayment.supplier_id == supplier_id)) or 0)
+    net_balance = purchases - returns - payments
     return {"supplier_id": supplier_id, "supplier_name": supplier.name,
             "branch_id": branch_id, "received_purchases_toman": purchases,
             "returns_toman": returns, "payments_toman": payments,
-            "balance_due_toman": purchases - returns - payments}
+            "balance_due_toman": max(0, net_balance),
+            "supplier_credit_toman": max(0, -net_balance)}
 
 
 @router.post("/suppliers/{supplier_id}/payments", status_code=201)
