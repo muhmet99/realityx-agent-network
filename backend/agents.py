@@ -85,6 +85,28 @@ def init_agent_store() -> None:
             )
         """)
         db.execute("CREATE INDEX IF NOT EXISTS idx_agents_status ON agents(status, name)")
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS agent_audit_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                agent_id TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                actor TEXT NOT NULL,
+                details_json TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(agent_id) REFERENCES agents(id)
+            )
+        """)
+        db.execute("CREATE INDEX IF NOT EXISTS idx_agent_audit_agent ON agent_audit_events(agent_id, id)")
+        db.execute("""
+            CREATE TRIGGER IF NOT EXISTS agent_audit_no_update
+            BEFORE UPDATE ON agent_audit_events
+            BEGIN SELECT RAISE(ABORT, 'agent audit events are append-only'); END
+        """)
+        db.execute("""
+            CREATE TRIGGER IF NOT EXISTS agent_audit_no_delete
+            BEFORE DELETE ON agent_audit_events
+            BEGIN SELECT RAISE(ABORT, 'agent audit events are append-only'); END
+        """)
         now = _now()
         for agent_id, name, role in BUILTIN_TEMPLATES:
             db.execute("""
@@ -94,6 +116,13 @@ def init_agent_store() -> None:
                  requires_approval_for_external_actions,created_at,updated_at)
                 VALUES(?,?,?,?,?,'template','[]',20,300,10,1,?,?)
             """, (agent_id, name, role, "قالب پایه REALITYX؛ برای استفاده باید جداگانه پیکربندی و فعال شود.", "1.0.0", now, now))
+
+
+def _audit(db, agent_id: str, event_type: str, details: dict) -> None:
+    db.execute(
+        "INSERT INTO agent_audit_events(agent_id,event_type,actor,details_json,created_at) VALUES(?,?,?,?,?)",
+        (agent_id, event_type, "admin-token", json.dumps(details, ensure_ascii=False), _now()),
+    )
 
 
 class AgentCreate(BaseModel):
@@ -187,6 +216,9 @@ def create_agent(payload: AgentCreate, x_realityx_admin_token: str | None = Head
             ))
         except sqlite3.IntegrityError as exc:
             raise HTTPException(status_code=409, detail="Agent ID already exists") from exc
+        _audit(db, payload.id, "agent.created", {
+            "version": payload.version, "tool_allowlist": tools, "status": "draft",
+        })
         row = db.execute("SELECT * FROM agents WHERE id=?", (payload.id,)).fetchone()
     return _agent_dict(row)
 
@@ -202,5 +234,26 @@ def update_agent_status(agent_id: str, payload: AgentStatusUpdate, x_realityx_ad
         if row["status"] == "template" and payload.status == "active":
             raise HTTPException(status_code=409, detail="Clone and configure a template before activating an agent")
         db.execute("UPDATE agents SET status=?,updated_at=? WHERE id=?", (payload.status, now, agent_id))
+        _audit(db, agent_id, "agent.status_changed", {
+            "from": row["status"], "to": payload.status,
+        })
         updated = db.execute("SELECT * FROM agents WHERE id=?", (agent_id,)).fetchone()
     return _agent_dict(updated)
+
+
+@router.get("/{agent_id}/audit")
+def list_agent_audit(agent_id: str, limit: int = 100):
+    if limit < 1 or limit > 500:
+        raise HTTPException(status_code=422, detail="limit must be between 1 and 500")
+    with _connect() as db:
+        exists = db.execute("SELECT 1 FROM agents WHERE id=?", (agent_id,)).fetchone()
+        if exists is None:
+            raise HTTPException(status_code=404, detail="Agent not found")
+        rows = db.execute(
+            "SELECT id,event_type,actor,details_json,created_at FROM agent_audit_events "
+            "WHERE agent_id=? ORDER BY id DESC LIMIT ?", (agent_id, limit)
+        ).fetchall()
+    return {"items": [
+        {**dict(row), "details": json.loads(row["details_json"])}
+        for row in rows
+    ]}
