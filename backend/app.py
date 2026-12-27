@@ -14,6 +14,7 @@ SCENARIOS=json.loads((BASE/"scenarios.json").read_text(encoding="utf-8"))
 BY_ID={s["id"]:s for s in SCENARIOS}
 OLLAMA=os.getenv("OLLAMA_BASE_URL","http://localhost:11434").rstrip("/")
 MODEL=os.getenv("OLLAMA_MODEL","qwen2.5:7b")
+N8N=os.getenv("N8N_WEBHOOK_BASE_URL","http://n8n:5678").rstrip("/")
 AGENTS=[
  {"id":"scenario-director","name":"Scenario Director","role":"هدایت سناریو و پیوستگی رویداد","kind":"core","enabled":True},
  {"id":"persona-actor","name":"Persona Actor","role":"بازی نقش طرف مقابل با شخصیت مستقل","kind":"core","enabled":True},
@@ -21,7 +22,7 @@ AGENTS=[
  {"id":"evaluator","name":"Performance Evaluator","role":"ارزیابی عملکرد و پیشنهاد تمرین","kind":"core","enabled":True},
  {"id":"language-adapter","name":"Language Adapter","role":"تعامل چندزبانه","kind":"core","enabled":True}
 ]
-app=FastAPI(title="REALITYX API",version="0.1.0")
+app=FastAPI(title="REALITYX API",version="0.2.0")
 origins=[x.strip() for x in os.getenv("REALITYX_ALLOWED_ORIGINS","http://localhost:8000").split(",") if x.strip()]
 app.add_middleware(CORSMiddleware,allow_origins=origins,allow_credentials=False,allow_methods=["GET","POST"],allow_headers=["Content-Type"])
 def conn():
@@ -38,8 +39,10 @@ class SessionIn(BaseModel):
 class TurnIn(BaseModel):
  message:str=Field(min_length=1,max_length=12000)
  agent_id:str="persona-actor"
+class OrchestratedTurnIn(TurnIn):
+ session_id:str
 @app.get("/health")
-def health(): return {"ok":True,"service":"realityx-api","version":"0.1.0","storage":"sqlite-local"}
+def health(): return {"ok":True,"service":"realityx-api","version":"0.2.0","storage":"sqlite-local","orchestrator":"n8n"}
 @app.get("/v1/scenarios")
 def scenarios(): return {"items":SCENARIOS}
 @app.get("/v1/agents")
@@ -51,6 +54,14 @@ def create_session(p:SessionIn):
  sid=str(uuid.uuid4()); now=datetime.now(timezone.utc).isoformat()
  with conn() as c: c.execute("INSERT INTO sessions VALUES(?,?,?,?,?,?)",(sid,p.scenario_id,p.language,"ready",now,"[]"))
  return {"id":sid,"scenario":s,"language":p.language,"status":"ready","created_at":now}
+@app.post("/v1/orchestrated/sessions")
+async def orchestrated_create(p:SessionIn):
+ try:
+  async with httpx.AsyncClient(timeout=45) as client:
+   r=await client.post(f"{N8N}/webhook/realityx/simulate",json=p.model_dump()); r.raise_for_status()
+   return r.json()
+ except (httpx.HTTPError,ValueError):
+  raise HTTPException(503,"n8n workflow is unavailable. Import and activate REALITYX - Simulation Intake in n8n.")
 @app.get("/v1/sessions/{sid}")
 def get_session(sid:str):
  with conn() as c: row=c.execute("SELECT * FROM sessions WHERE id=?",(sid,)).fetchone()
@@ -74,5 +85,13 @@ async def turn(sid:str,p:TurnIn):
  transcript.append({"role":"assistant","content":answer})
  with conn() as c: c.execute("UPDATE sessions SET transcript=? WHERE id=?",(json.dumps(transcript,ensure_ascii=False),sid))
  return {"session_id":sid,"reply":answer,"agent_id":p.agent_id}
+@app.post("/v1/orchestrated/turn")
+async def orchestrated_turn(p:OrchestratedTurnIn):
+ try:
+  async with httpx.AsyncClient(timeout=100) as client:
+   r=await client.post(f"{N8N}/webhook/realityx/turn",json=p.model_dump()); r.raise_for_status()
+   return r.json()
+ except (httpx.HTTPError,ValueError):
+  raise HTTPException(503,"n8n turn workflow is unavailable. Import and activate REALITYX - Simulation Turn in n8n.")
 @app.get("/")
 def home(): return FileResponse(BASE.parent/"web"/"index.html")
