@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 DATA_DIR = Path(os.getenv("REALITYX_DATA_DIR", str(Path(__file__).resolve().parent.parent / "data")))
@@ -104,6 +104,12 @@ class ScenarioSpec(BaseModel):
     budgets: ScenarioBudget = Field(default_factory=ScenarioBudget)
     acceptance_criteria: list[str] = Field(default_factory=list, max_length=100)
     failure_policy: Literal["stop", "continue"] = "stop"
+
+    @model_validator(mode="after")
+    def require_approval_for_high_risk(self):
+        if self.risk_level in {"high", "critical"} and self.approval_policy == "none":
+            raise ValueError("High and critical risk scenarios must require human approval.")
+        return self
 
 
 def validate_scenario_graph(spec: ScenarioSpec) -> dict:
