@@ -15,10 +15,10 @@ jobs:
       - name: Install backend dependencies
         run: pip install -r backend/requirements.txt
       - name: Validate Python syntax
-        run: python -m py_compile backend/app.py backend/automation.py backend/test_automation.py
+        run: python -m py_compile backend/app.py backend/automation.py backend/test_automation.py backend/test_automation_api.py
       - name: Test automation scenario validation
         working-directory: backend
-        run: python -m unittest -v test_automation
+        run: python -m unittest discover -v
       - name: Validate JSON assets
         run: |
           python -c "import json; json.load(open('backend/scenarios.json', encoding='utf-8'))"
