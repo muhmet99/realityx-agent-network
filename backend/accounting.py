@@ -42,6 +42,27 @@ class JournalLine(Base):
     credit_toman: Mapped[int] = mapped_column(Integer, default=0)
 
 
+class AccountingPeriodClose(Base):
+    __tablename__ = "accounting_period_closes"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    branch_id: Mapped[int] = mapped_column(ForeignKey("branches.id"), index=True)
+    start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    end_date: Mapped[date] = mapped_column(Date, nullable=False)
+    closed_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    closed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    note: Mapped[str] = mapped_column(String(500), default="")
+
+
+def ensure_period_open(db: Session, branch_id: int, entry_date: date):
+    closed = db.scalar(select(AccountingPeriodClose.id).where(
+        AccountingPeriodClose.branch_id == branch_id,
+        AccountingPeriodClose.start_date <= entry_date,
+        AccountingPeriodClose.end_date >= entry_date,
+    ).limit(1))
+    if closed is not None:
+        raise HTTPException(status_code=423, detail="این تاریخ در دوره مالی بسته‌شده قرار دارد.")
+
+
 class JournalLineInput(BaseModel):
     account_code: str = Field(min_length=2, max_length=20)
     description: str = Field(default="", max_length=250)
@@ -82,6 +103,7 @@ def post_source_journal(db: Session, *, branch_id: int, entry_date: date, descri
                         created_by: str, source_key: str,
                         lines: list[tuple[str, str, int, int]]) -> JournalEntry:
     """Post a balanced journal for a source transaction in the caller's transaction."""
+    ensure_period_open(db, branch_id, entry_date)
     existing = db.scalar(select(JournalEntry).where(JournalEntry.branch_id == branch_id, JournalEntry.reference == source_key))
     if existing is not None:
         return existing
@@ -145,6 +167,7 @@ def list_accounts(user: User = Depends(current_user), db: Session = Depends(get_
 @router.post("/journals", status_code=201)
 def create_journal(data: JournalInput, user: User = Depends(current_user), db: Session = Depends(get_db)):
     accounting_access(user, data.branch_id, db)
+    ensure_period_open(db, data.branch_id, data.entry_date)
     accounts = {x.code: x for x in db.scalars(select(LedgerAccount).where(
         LedgerAccount.code.in_([line.account_code for line in data.lines]),
         LedgerAccount.enabled.is_(True))).all()}
@@ -191,6 +214,7 @@ def reverse_journal(journal_id: int, data: JournalReversalInput,
     if original is None:
         raise HTTPException(status_code=404, detail="سند حسابداری پیدا نشد.")
     accounting_access(user, original.branch_id, db)
+    ensure_period_open(db, original.branch_id, data.reversal_date)
     if original.reference.startswith("REV-"):
         raise HTTPException(status_code=409, detail="سند برگشت را نمی‌توان دوباره برگشت زد.")
     reversal_reference = f"REV-{original.id}"
@@ -234,6 +258,66 @@ def reverse_journal(journal_id: int, data: JournalReversalInput,
         "total_debit_toman": sum(line.credit_toman for line in original_lines),
         "total_credit_toman": sum(line.debit_toman for line in original_lines),
     }
+
+
+@router.get("/period-closes")
+def list_period_closes(branch_id: int = Query(ge=1, le=9),
+                       user: User = Depends(current_user), db: Session = Depends(get_db)):
+    accounting_access(user, branch_id, db)
+    rows = db.scalars(select(AccountingPeriodClose).where(
+        AccountingPeriodClose.branch_id == branch_id
+    ).order_by(AccountingPeriodClose.start_date.desc())).all()
+    return {"branch_id": branch_id, "periods": [{
+        "id": row.id, "start_date": row.start_date.isoformat(),
+        "end_date": row.end_date.isoformat(), "closed_at": row.closed_at.isoformat(),
+        "closed_by": row.closed_by, "note": row.note,
+    } for row in rows]}
+
+
+class PeriodCloseInput(BaseModel):
+    branch_id: int = Field(ge=1, le=9)
+    start_date: date
+    end_date: date
+    note: str = Field(default="", max_length=500)
+
+
+@router.post("/period-closes", status_code=201)
+def close_accounting_period(data: PeriodCloseInput,
+                            user: User = Depends(current_user), db: Session = Depends(get_db)):
+    accounting_access(user, data.branch_id, db)
+    if user.role not in {"owner", "accountant"}:
+        raise HTTPException(status_code=403, detail="فقط مالک یا حسابدار مجاز به بستن دوره مالی است.")
+    if data.end_date < data.start_date:
+        raise HTTPException(status_code=422, detail="تاریخ پایان نمی‌تواند قبل از شروع باشد.")
+    overlap = db.scalar(select(AccountingPeriodClose.id).where(
+        AccountingPeriodClose.branch_id == data.branch_id,
+        AccountingPeriodClose.start_date <= data.end_date,
+        AccountingPeriodClose.end_date >= data.start_date,
+    ).limit(1))
+    if overlap is not None:
+        raise HTTPException(status_code=409, detail="این بازه با یک دوره بسته‌شده هم‌پوشانی دارد.")
+    totals = db.execute(select(
+        func.coalesce(func.sum(JournalLine.debit_toman), 0),
+        func.coalesce(func.sum(JournalLine.credit_toman), 0),
+    ).join(JournalEntry, JournalEntry.id == JournalLine.entry_id).where(
+        JournalEntry.branch_id == data.branch_id,
+        JournalEntry.entry_date >= data.start_date,
+        JournalEntry.entry_date <= data.end_date,
+    )).one()
+    debit_total, credit_total = int(totals[0]), int(totals[1])
+    if debit_total != credit_total:
+        raise HTTPException(status_code=409, detail="تراز دوره متوازن نیست؛ بستن دوره انجام نشد.")
+    row = AccountingPeriodClose(
+        branch_id=data.branch_id, start_date=data.start_date, end_date=data.end_date,
+        closed_by=user.id, note=data.note.strip(),
+    )
+    db.add(row)
+    db.add(AuditEvent(actor_user_id=user.id, action="accounting_period_closed"))
+    db.commit()
+    return {"id": row.id, "branch_id": row.branch_id,
+            "start_date": row.start_date.isoformat(), "end_date": row.end_date.isoformat(),
+            "total_debit_toman": debit_total, "total_credit_toman": credit_total,
+            "status": "closed"}
 
 
 @router.get("/trial-balance")
