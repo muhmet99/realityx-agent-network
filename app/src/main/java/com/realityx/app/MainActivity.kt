@@ -1029,6 +1029,9 @@ private fun OperationsScreen(
                 if (resultMessage.isNotBlank()) Text(resultMessage, color = if (resultMessage.contains("موفقیت")) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error)
             }
         }
+        if (role in setOf("owner", "branch_manager", "staff")) {
+            SalesOrdersPanel(apiUrl, token, branchId, role)
+        }
         if (role in setOf("owner", "branch_manager", "accountant")) {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1060,6 +1063,222 @@ private fun OperationsScreen(
 }
 
 
+
+
+@Composable
+private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, role: String) {
+    var services by remember { mutableStateOf(org.json.JSONArray()) }
+    var orders by remember { mutableStateOf(org.json.JSONArray()) }
+    var selectedService by remember { mutableStateOf(-1) }
+    var quantity by remember { mutableStateOf("1") }
+    var manualTitle by remember { mutableStateOf("") }
+    var manualPrice by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
+    var serviceTitle by remember { mutableStateOf("") }
+    var servicePrice by remember { mutableStateOf("") }
+    var payment by remember { mutableStateOf("cash") }
+    var message by remember { mutableStateOf("فهرست تعرفه‌ها و سفارش‌ها را دریافت کنید.") }
+    var busy by remember { mutableStateOf(false) }
+    val lines = remember { mutableStateListOf<JSONObject>() }
+    val scope = rememberCoroutineScope()
+    val branch = branchText.normalizedDigits().toIntOrNull()
+
+    fun refresh() {
+        if (branch == null || branch !in 1..9 || token.isBlank()) {
+            message = "ابتدا شعبه و اتصال معتبر را انتخاب کنید."; return
+        }
+        scope.launch {
+            busy = true
+            try {
+                val pair = withContext(Dispatchers.IO) {
+                    val catalog = apiRequest(apiUrl, "/v1/services?branch_id=" + branch,
+                        accessToken = token).optJSONArray("services") ?: org.json.JSONArray()
+                    val recent = apiRequest(apiUrl, "/v1/orders?branch_id=" + branch + "&limit=40",
+                        accessToken = token).optJSONArray("orders") ?: org.json.JSONArray()
+                    catalog to recent
+                }
+                services = pair.first
+                orders = pair.second
+                if (selectedService < 0 && services.length() > 0) selectedService = services.optJSONObject(0)?.optInt("id") ?: -1
+                message = "اطلاعات سفارش‌ها به‌روز شد."
+            } catch (e: Exception) { message = e.message ?: "دریافت سفارش‌ها ناموفق بود." }
+            finally { busy = false }
+        }
+    }
+
+    fun addLine() {
+        val qty = quantity.normalizedDigits().toIntOrNull()
+        if (qty == null || qty <= 0) { message = "تعداد معتبر وارد کنید."; return }
+        val service = (0 until services.length()).mapNotNull { services.optJSONObject(it) }
+            .firstOrNull { it.optInt("id") == selectedService }
+        val line = if (service != null) {
+            JSONObject().put("service_id", service.optInt("id")).put("quantity", qty)
+        } else {
+            val price = manualPrice.normalizedDigits().filter(Char::isDigit).toLongOrNull()
+            if (manualTitle.trim().length < 2 || price == null || price < 0) {
+                message = "عنوان و قیمت خدمت دستی را کامل کنید."; return
+            }
+            JSONObject().put("title", manualTitle.trim()).put("unit_price_toman", price).put("quantity", qty)
+        }
+        lines.add(line)
+        message = "ردیف به سفارش اضافه شد."
+    }
+
+    fun createOrder() {
+        if (branch == null || lines.isEmpty()) { message = "حداقل یک ردیف به سفارش اضافه کنید."; return }
+        val payloadLines = org.json.JSONArray()
+        lines.forEach { payloadLines.put(it) }
+        scope.launch {
+            busy = true
+            try {
+                withContext(Dispatchers.IO) {
+                    apiRequest(apiUrl, "/v1/orders", "POST", token,
+                        JSONObject().put("branch_id", branch).put("description", description.trim())
+                            .put("lines", payloadLines))
+                }
+                lines.clear()
+                description = ""
+                message = "سفارش با وضعیت پیش‌نویس ثبت شد."
+                refresh()
+            } catch (e: Exception) { message = e.message ?: "ثبت سفارش ناموفق بود." }
+            finally { busy = false }
+        }
+    }
+
+    fun changeOrder(id: Int, status: String) {
+        scope.launch {
+            busy = true
+            try {
+                val payload = JSONObject().put("status", status)
+                if (status == "completed") payload.put("payment_method", payment)
+                withContext(Dispatchers.IO) {
+                    apiRequest(apiUrl, "/v1/orders/" + id, "PATCH", token, payload)
+                }
+                message = when (status) {
+                    "completed" -> "سفارش تکمیل و فروش در حسابداری ثبت شد."
+                    "confirmed" -> "سفارش تأیید شد."
+                    else -> "سفارش لغو شد."
+                }
+                refresh()
+            } catch (e: Exception) { message = e.message ?: "تغییر وضعیت سفارش ناموفق بود." }
+            finally { busy = false }
+        }
+    }
+
+    LaunchedEffect(branchText, token) { refresh() }
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Text("فروش و سفارش‌ها", fontWeight = FontWeight.Bold)
+            Text("سفارش ابتدا پیش‌نویس می‌شود؛ با تکمیل و تعیین روش پرداخت، فروش و سند حسابداری ثبت خواهد شد.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (services.length() > 0) {
+                Text("تعرفه خدمات", fontWeight = FontWeight.SemiBold)
+                for (i in 0 until services.length()) {
+                    val item = services.optJSONObject(i) ?: continue
+                    val id = item.optInt("id")
+                    OutlinedButton(enabled = !busy, onClick = { selectedService = id },
+                        modifier = Modifier.fillMaxWidth()) {
+                        Text((if (selectedService == id) "✓ " else "") + item.optString("title") +
+                            " • " + item.optLong("price_toman") + " تومان / " + item.optString("unit"))
+                    }
+                }
+            } else {
+                Text("هنوز تعرفه‌ای ثبت نشده؛ می‌توانید خدمت را دستی وارد کنید.")
+                OutlinedTextField(manualTitle, { manualTitle = it }, label = { Text("عنوان خدمت") },
+                    modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(manualPrice, { manualPrice = it.normalizedDigits() },
+                    label = { Text("قیمت واحد (تومان)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            }
+            OutlinedTextField(quantity, { quantity = it.normalizedDigits().filter(Char::isDigit) },
+                label = { Text("تعداد") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            Button(enabled = !busy, onClick = { addLine() }, modifier = Modifier.fillMaxWidth()) {
+                Text("افزودن ردیف به سفارش")
+            }
+            if (lines.isNotEmpty()) {
+                Text("ردیف‌های سفارش: " + lines.size)
+                lines.forEachIndexed { index, line ->
+                    Text("${index + 1}. " + (line.optString("title").ifBlank { "خدمت تعرفه‌ای #" + line.optInt("service_id") }) +
+                        " • تعداد " + line.optInt("quantity"))
+                }
+                OutlinedButton(enabled = !busy, onClick = { lines.clear() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("پاک‌کردن ردیف‌ها")
+                }
+            }
+            OutlinedTextField(description, { description = it }, label = { Text("شرح سفارش (اختیاری)") },
+                modifier = Modifier.fillMaxWidth(), maxLines = 2)
+            Button(enabled = !busy && lines.isNotEmpty(), onClick = { createOrder() },
+                modifier = Modifier.fillMaxWidth()) { Text("ثبت سفارش پیش‌نویس") }
+            if (role in setOf("owner", "branch_manager", "accountant")) {
+                Divider()
+                Text("افزودن تعرفه جدید", fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(serviceTitle, { serviceTitle = it }, label = { Text("نام خدمت") },
+                    modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(servicePrice, { servicePrice = it.normalizedDigits() },
+                    label = { Text("قیمت به تومان") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                Button(enabled = !busy, onClick = {
+                    val price = servicePrice.filter(Char::isDigit).toLongOrNull()
+                    if (serviceTitle.trim().length < 2 || price == null) {
+                        message = "نام و قیمت تعرفه را وارد کنید."
+                    } else scope.launch {
+                        busy = true
+                        try {
+                            withContext(Dispatchers.IO) {
+                                apiRequest(apiUrl, "/v1/services", "POST", token,
+                                    JSONObject().put("branch_id", branch).put("title", serviceTitle.trim())
+                                        .put("unit", "خدمت").put("price_toman", price))
+                            }
+                            serviceTitle = ""; servicePrice = ""; refresh()
+                        } catch (e: Exception) { message = e.message ?: "ثبت تعرفه ناموفق بود." }
+                        finally { busy = false }
+                    }
+                }, modifier = Modifier.fillMaxWidth()) { Text("ثبت تعرفه شعبه") }
+            }
+            Divider()
+            Text("سفارش‌های اخیر", fontWeight = FontWeight.SemiBold)
+            for (i in 0 until orders.length()) {
+                val order = orders.optJSONObject(i) ?: continue
+                val id = order.optInt("id")
+                val status = when (order.optString("status")) {
+                    "draft" -> "پیش‌نویس"
+                    "confirmed" -> "تأییدشده"
+                    "completed" -> "تکمیل‌شده"
+                    "cancelled" -> "لغوشده"
+                    else -> order.optString("status")
+                }
+                Text("سفارش #$id • $status • ${order.optLong("total_toman")} تومان",
+                    fontWeight = FontWeight.SemiBold)
+                val orderLines = order.optJSONArray("lines") ?: org.json.JSONArray()
+                for (j in 0 until orderLines.length()) {
+                    val line = orderLines.optJSONObject(j) ?: continue
+                    Text(line.optString("title") + " × " + line.optInt("quantity") +
+                        " • " + line.optLong("line_total_toman") + " تومان",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                if (order.optString("status") in setOf("draft", "confirmed")) {
+                    if (role in setOf("owner", "branch_manager", "accountant")) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (order.optString("status") == "draft") {
+                                OutlinedButton(enabled = !busy, onClick = { changeOrder(id, "confirmed") },
+                                    modifier = Modifier.weight(1f)) { Text("تأیید") }
+                            }
+                            FilterChip(selected = payment == "cash", onClick = { payment = "cash" }, label = { Text("نقدی") })
+                            FilterChip(selected = payment == "card", onClick = { payment = "card" }, label = { Text("کارت‌خوان") })
+                            Button(enabled = !busy, onClick = { changeOrder(id, "completed") },
+                                modifier = Modifier.weight(1f)) { Text("تکمیل و ثبت فروش") }
+                        }
+                    }
+                    OutlinedButton(enabled = !busy, onClick = { changeOrder(id, "cancelled") },
+                        modifier = Modifier.fillMaxWidth()) { Text("لغو سفارش") }
+                }
+                Divider()
+            }
+            OutlinedButton(enabled = !busy, onClick = { refresh() }, modifier = Modifier.fillMaxWidth()) {
+                Text("به‌روزرسانی سفارش‌ها")
+            }
+            Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
 
 @Composable
 private fun CashSessionPanel(apiUrl: String, token: String, branchText: String) {
