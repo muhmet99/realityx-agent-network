@@ -69,6 +69,8 @@ private object LocalSnapshotStore {
     private const val KEY_ALIAS = "mahdyar_snapshot_aes_v1"
     private const val IV_KEY = "snapshot_iv"
     private const val DATA_KEY = "snapshot_data"
+    private const val SAVED_AT_KEY = "snapshot_saved_at"
+    private const val MAX_AGE_MS = 24L * 60L * 60L * 1000L
 
     private fun secretKey(): javax.crypto.SecretKey {
         val store = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -90,6 +92,12 @@ private object LocalSnapshotStore {
     private fun read(context: Context): JSONObject {
         return try {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val savedAt = prefs.getLong(SAVED_AT_KEY, 0L)
+        val age = System.currentTimeMillis() - savedAt
+        if (savedAt <= 0L || age < 0L || age > MAX_AGE_MS) {
+            prefs.edit().clear().apply()
+            return JSONObject()
+        }
         val iv = prefs.getString(IV_KEY, null)
         val data = prefs.getString(DATA_KEY, null)
         if (iv.isNullOrBlank() || data.isNullOrBlank()) {
@@ -136,6 +144,7 @@ private object LocalSnapshotStore {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(IV_KEY, android.util.Base64.encodeToString(cipher.iv, android.util.Base64.NO_WRAP))
             .putString(DATA_KEY, android.util.Base64.encodeToString(encrypted, android.util.Base64.NO_WRAP))
+            .putLong(SAVED_AT_KEY, System.currentTimeMillis())
             .apply()
     }
 
