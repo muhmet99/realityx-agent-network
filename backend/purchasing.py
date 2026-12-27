@@ -37,6 +37,29 @@ class Purchase(Base):
     received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class PurchaseReturn(Base):
+    __tablename__ = "purchase_returns"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    purchase_id: Mapped[int] = mapped_column(ForeignKey("purchases.id"), index=True)
+    branch_id: Mapped[int] = mapped_column(ForeignKey("branches.id"), index=True)
+    supplier_id: Mapped[int] = mapped_column(ForeignKey("suppliers.id"), index=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    total_toman: Mapped[int] = mapped_column(Integer)
+    reason: Mapped[str] = mapped_column(String(500), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class PurchaseReturnLine(Base):
+    __tablename__ = "purchase_return_lines"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    return_id: Mapped[int] = mapped_column(ForeignKey("purchase_returns.id"), index=True)
+    purchase_line_id: Mapped[int] = mapped_column(ForeignKey("purchase_lines.id"), index=True)
+    item_name: Mapped[str] = mapped_column(String(120))
+    quantity: Mapped[int] = mapped_column(Integer)
+    unit_cost_toman: Mapped[int] = mapped_column(Integer)
+    line_total_toman: Mapped[int] = mapped_column(Integer)
+
+
 class SupplierPayment(Base):
     __tablename__ = "supplier_payments"
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
@@ -72,6 +95,16 @@ class PurchaseLineInput(BaseModel):
     unit: str = Field(default="عدد", min_length=1, max_length=24)
     quantity: int = Field(gt=0, le=1_000_000)
     unit_cost_toman: int = Field(ge=0, le=1_000_000_000)
+
+
+class PurchaseReturnLineInput(BaseModel):
+    purchase_line_id: int = Field(gt=0)
+    quantity: int = Field(gt=0, le=1_000_000)
+
+
+class PurchaseReturnInput(BaseModel):
+    reason: str = Field(default="", max_length=500)
+    lines: List[PurchaseReturnLineInput] = Field(min_length=1, max_length=100)
 
 
 class SupplierPaymentInput(BaseModel):
@@ -128,11 +161,14 @@ def supplier_balance(supplier_id: int, branch_id: int = Query(ge=1, le=9),
     purchases = int(db.scalar(select(func.coalesce(func.sum(Purchase.total_toman), 0)).where(
         Purchase.branch_id == branch_id, Purchase.supplier_id == supplier_id,
         Purchase.status == "received")) or 0)
+    returns = int(db.scalar(select(func.coalesce(func.sum(PurchaseReturn.total_toman), 0)).where(
+        PurchaseReturn.branch_id == branch_id, PurchaseReturn.supplier_id == supplier_id)) or 0)
     payments = int(db.scalar(select(func.coalesce(func.sum(SupplierPayment.amount_toman), 0)).where(
         SupplierPayment.branch_id == branch_id, SupplierPayment.supplier_id == supplier_id)) or 0)
     return {"supplier_id": supplier_id, "supplier_name": supplier.name,
             "branch_id": branch_id, "received_purchases_toman": purchases,
-            "payments_toman": payments, "balance_due_toman": purchases - payments}
+            "returns_toman": returns, "payments_toman": payments,
+            "balance_due_toman": purchases - returns - payments}
 
 
 @router.post("/suppliers/{supplier_id}/payments", status_code=201)
@@ -147,9 +183,11 @@ def pay_supplier(supplier_id: int, data: SupplierPaymentInput,
     purchased = int(db.scalar(select(func.coalesce(func.sum(Purchase.total_toman), 0)).where(
         Purchase.branch_id == data.branch_id, Purchase.supplier_id == supplier_id,
         Purchase.status == "received")) or 0)
+    returned = int(db.scalar(select(func.coalesce(func.sum(PurchaseReturn.total_toman), 0)).where(
+        PurchaseReturn.branch_id == data.branch_id, PurchaseReturn.supplier_id == supplier_id)) or 0)
     paid = int(db.scalar(select(func.coalesce(func.sum(SupplierPayment.amount_toman), 0)).where(
         SupplierPayment.branch_id == data.branch_id, SupplierPayment.supplier_id == supplier_id)) or 0)
-    balance = purchased - paid
+    balance = purchased - returned - paid
     if data.amount_toman > balance:
         raise HTTPException(status_code=409, detail="مبلغ پرداخت از بدهی ثبت‌شده به تأمین‌کننده بیشتر است.")
     if balance <= 0:
@@ -256,6 +294,86 @@ def get_purchase(purchase_id: int, user: User = Depends(current_user), db: Sessi
             "lines": [{"id": x.id, "item_name": x.item_name, "unit": x.unit,
                        "quantity": x.quantity, "unit_cost_toman": x.unit_cost_toman,
                        "line_total_toman": x.line_total_toman} for x in lines]}
+
+
+@router.post("/purchases/{purchase_id}/returns", status_code=201)
+def return_purchase(purchase_id: int, data: PurchaseReturnInput,
+                    user: User = Depends(current_user), db: Session = Depends(get_db)):
+    purchase = db.scalar(select(Purchase).where(Purchase.id == purchase_id).with_for_update())
+    if purchase is None:
+        raise HTTPException(status_code=404, detail="خرید پیدا نشد.")
+    purchasing_access(user, purchase.branch_id, db)
+    if user.role not in {"owner", "branch_manager", "warehouse"}:
+        raise HTTPException(status_code=403, detail="ثبت مرجوعی خرید برای نقش شما مجاز نیست.")
+    if purchase.status != "received":
+        raise HTTPException(status_code=409, detail="فقط خرید تحویل‌شده قابل مرجوعی است.")
+    total = 0
+    normalized = []
+    for requested in data.lines:
+        purchase_line = db.get(PurchaseLine, requested.purchase_line_id)
+        if purchase_line is None or purchase_line.purchase_id != purchase.id:
+            raise HTTPException(status_code=404, detail="ردیف خرید پیدا نشد.")
+        already_returned = int(db.scalar(select(func.coalesce(func.sum(PurchaseReturnLine.quantity), 0))
+            .join(PurchaseReturn, PurchaseReturn.id == PurchaseReturnLine.return_id)
+            .where(PurchaseReturnLine.purchase_line_id == purchase_line.id)) or 0)
+        if requested.quantity > purchase_line.quantity - already_returned:
+            raise HTTPException(status_code=409, detail="تعداد مرجوعی از مقدار خریدِ مرجوع‌نشده بیشتر است.")
+        item = db.scalar(select(InventoryItem).where(
+            InventoryItem.branch_id == purchase.branch_id,
+            InventoryItem.name == purchase_line.item_name).with_for_update())
+        if item is None or item.quantity < requested.quantity:
+            raise HTTPException(status_code=409, detail=f"موجودی کافی برای مرجوعی {purchase_line.item_name} نیست.")
+        line_total = requested.quantity * purchase_line.unit_cost_toman
+        total += line_total
+        normalized.append((purchase_line, item, requested.quantity, line_total))
+    if total <= 0:
+        raise HTTPException(status_code=422, detail="مبلغ مرجوعی باید بیشتر از صفر باشد.")
+    row = PurchaseReturn(purchase_id=purchase.id, branch_id=purchase.branch_id,
+        supplier_id=purchase.supplier_id, created_by=user.id, total_toman=total,
+        reason=data.reason.strip())
+    db.add(row)
+    db.flush()
+    now = datetime.now(timezone.utc)
+    for purchase_line, item, quantity, line_total in normalized:
+        item.quantity -= quantity
+        item.updated_at = now
+        db.add(PurchaseReturnLine(return_id=row.id, purchase_line_id=purchase_line.id,
+            item_name=purchase_line.item_name, quantity=quantity,
+            unit_cost_toman=purchase_line.unit_cost_toman, line_total_toman=line_total))
+        db.add(InventoryMovement(item_id=item.id, branch_id=purchase.branch_id,
+            created_by=user.id, movement_type="out", quantity=quantity,
+            description=f"مرجوعی خرید شماره {purchase.id}"))
+    stamp = row.created_at or now
+    post_source_journal(db, branch_id=purchase.branch_id,
+        entry_date=stamp.astimezone(ZoneInfo("Asia/Tehran")).date(),
+        description=f"مرجوعی خرید شماره {purchase.id}", created_by=user.id,
+        source_key=f"purchase-return:{row.id}", lines=[
+            ("2000", "کاهش بدهی تأمین‌کننده بابت مرجوعی", total, 0),
+            ("1100", "کاهش موجودی کالا", 0, total)])
+    db.commit()
+    return {"id": row.id, "purchase_id": purchase.id, "total_toman": total,
+        "reason": row.reason, "created_at": row.created_at.isoformat()}
+
+
+@router.get("/purchases/{purchase_id}/returns")
+def list_purchase_returns(purchase_id: int, user: User = Depends(current_user),
+                          db: Session = Depends(get_db)):
+    purchase = db.get(Purchase, purchase_id)
+    if purchase is None:
+        raise HTTPException(status_code=404, detail="خرید پیدا نشد.")
+    purchasing_access(user, purchase.branch_id, db)
+    rows = db.scalars(select(PurchaseReturn).where(
+        PurchaseReturn.purchase_id == purchase_id).order_by(PurchaseReturn.created_at.desc())).all()
+    result = []
+    for row in rows:
+        lines = db.scalars(select(PurchaseReturnLine).where(
+            PurchaseReturnLine.return_id == row.id)).all()
+        result.append({"id": row.id, "total_toman": row.total_toman, "reason": row.reason,
+            "created_at": row.created_at.isoformat(),
+            "lines": [{"item_name": x.item_name, "quantity": x.quantity,
+                "unit_cost_toman": x.unit_cost_toman, "line_total_toman": x.line_total_toman}
+                for x in lines]})
+    return {"returns": result}
 
 
 @router.post("/purchases/{purchase_id}/receive")
