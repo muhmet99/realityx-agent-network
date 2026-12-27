@@ -1452,20 +1452,6 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
         }
     }
 
-    LaunchedEffect(selectedUser, compensationRows) {
-        if (selectedUser.isNotBlank()) {
-            for (i in 0 until compensationRows.length()) {
-                val profile = compensationRows.optJSONObject(i) ?: continue
-                if (profile.optString("user_id") == selectedUser) {
-                    baseSalary = profile.optLong("monthly_base_toman").toString()
-                    allowance = profile.optLong("fixed_allowance_toman").toString()
-                    overtimeRate = profile.optLong("overtime_hourly_toman").toString()
-                    lateRate = profile.optLong("late_hourly_deduction_toman").toString()
-                    break
-                }
-            }
-        }
-    }
     LaunchedEffect(branchText, token) { refresh() }
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -2851,6 +2837,20 @@ private fun PayrollPanel(apiUrl: String, token: String, branchText: String) {
         }
     }
 
+    LaunchedEffect(selectedUser, compensationRows) {
+        if (selectedUser.isNotBlank()) {
+            for (i in 0 until compensationRows.length()) {
+                val profile = compensationRows.optJSONObject(i) ?: continue
+                if (profile.optString("user_id") == selectedUser) {
+                    baseSalary = profile.optLong("monthly_base_toman").toString()
+                    allowance = profile.optLong("fixed_allowance_toman").toString()
+                    overtimeRate = profile.optLong("overtime_hourly_toman").toString()
+                    lateRate = profile.optLong("late_hourly_deduction_toman").toString()
+                    break
+                }
+            }
+        }
+    }
     LaunchedEffect(branchText, token) { refresh() }
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
