@@ -284,11 +284,16 @@ def decide_approval(run_id: str, approval_id: str, decision: ApprovalDecision):
         if rejected:
             db.execute("UPDATE automation_runs SET status='rejected',updated_at=? WHERE id=?", (now, run_id))
             db.execute(
+                "UPDATE automation_approvals SET status='cancelled',decided_by=?,decided_at=? "
+                "WHERE run_id=? AND status='pending'",
+                (decision.decided_by, now, run_id),
+            )
+            db.execute(
                 "UPDATE automation_run_steps SET status='blocked',updated_at=? "
                 "WHERE run_id=? AND status IN ('pending','blocked','awaiting_approval')",
                 (now, run_id),
             )
-            _audit(db, run_id, "run.rejected", decision.decided_by, {})
+            _audit(db, run_id, "run.rejected", decision.decided_by, {"remaining_approvals_cancelled": True})
         elif pending == 0:
             db.execute(
                 "UPDATE automation_runs SET status='queued',updated_at=? WHERE id=?", (now, run_id)
