@@ -51,6 +51,11 @@ def test_first_login_password_rotation_and_owner_session_controls(monkeypatch):
         staff_headers = {"Authorization": f"Bearer {staff_login.json()['access_token']}"}
         assert client.get("/v1/agents", headers=staff_headers).status_code == 403
 
+        cash_session = client.post("/v1/cash-sessions/open", headers=owner_headers, json={
+            "branch_id": 1, "opening_balance_toman": 0,
+        })
+        assert cash_session.status_code == 201
+
         sale = client.post("/v1/sales", headers=owner_headers, json={
             "branch_id": 1, "amount_toman": 125000, "payment_method": "cash",
         })
