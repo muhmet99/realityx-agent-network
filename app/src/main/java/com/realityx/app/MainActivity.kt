@@ -1292,15 +1292,21 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
                 for (i in 0 until services.length()) {
                     val item = services.optJSONObject(i) ?: continue
                     val id = item.optInt("id")
-                    OutlinedButton(enabled = !busy, onClick = {
-                        selectedService = id
-                        editingServiceId = id
-                        serviceTitle = item.optString("title")
-                        serviceUnit = item.optString("unit", "خدمت")
-                        servicePrice = item.optString("price_toman")
-                    }, modifier = Modifier.fillMaxWidth()) {
-                        Text((if (selectedService == id) "✓ " else "") + item.optString("title") +
-                            " • " + item.optLong("price_toman") + " تومان / " + item.optString("unit"))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton(enabled = !busy, onClick = { selectedService = id },
+                            modifier = Modifier.weight(1f)) {
+                            Text((if (selectedService == id) "✓ " else "") + item.optString("title") +
+                                " • " + item.optLong("price_toman") + " تومان / " + item.optString("unit"))
+                        }
+                        if (role in setOf("owner", "branch_manager", "accountant") &&
+                            (!item.isNull("branch_id") || role == "owner")) {
+                            TextButton(enabled = !busy, onClick = {
+                                editingServiceId = id
+                                serviceTitle = item.optString("title")
+                                serviceUnit = item.optString("unit", "خدمت")
+                                servicePrice = item.optString("price_toman")
+                            }) { Text("ویرایش") }
+                        }
                     }
                 }
             } else if (role in setOf("owner", "branch_manager", "accountant")) {
