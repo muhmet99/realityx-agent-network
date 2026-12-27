@@ -4049,6 +4049,61 @@ private fun CommunicationsScreen(
     var showStaffPicker by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var selectedAttachmentMessageId by remember { mutableIntStateOf(-1) }
+    var attachmentRows by remember { mutableStateOf(org.json.JSONArray()) }
+    var pendingAttachmentBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var pendingAttachmentName by remember { mutableStateOf("mahdyar-attachment") }
+    val saveAttachment = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri != null) {
+            try {
+                pendingAttachmentBytes?.let { bytes ->
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    status = "پیوست ذخیره شد."
+                }
+            } catch (e: Exception) { status = e.message ?: "ذخیره پیوست ناموفق بود." }
+        } else status = "ذخیره پیوست لغو شد."
+    }
+    val pickAttachment = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null && selectedAttachmentMessageId > 0) {
+            scope.launch {
+                busy = true
+                try {
+                    val bytes = withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                            ?: throw IllegalStateException("خواندن فایل انتخاب‌شده ناموفق بود.")
+                    }
+                    if (bytes.isEmpty() || bytes.size > 5 * 1024 * 1024) {
+                        throw IllegalStateException("حجم فایل باید حداکثر ۵ مگابایت باشد.")
+                    }
+                    val mime = context.contentResolver.getType(uri) ?: when {
+                        uri.lastPathSegment?.endsWith(".pdf", true) == true -> "application/pdf"
+                        uri.lastPathSegment?.endsWith(".jpg", true) == true ||
+                            uri.lastPathSegment?.endsWith(".jpeg", true) == true -> "image/jpeg"
+                        uri.lastPathSegment?.endsWith(".png", true) == true -> "image/png"
+                        else -> "text/plain"
+                    }
+                    val filename = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')
+                        ?.takeIf { it.isNotBlank() } ?: "attachment"
+                    withContext(Dispatchers.IO) {
+                        apiRequest(apiUrl, "/v1/internal/messages/$selectedAttachmentMessageId/attachments",
+                            "POST", token, JSONObject().put("filename", filename)
+                                .put("mime_type", mime)
+                                .put("data_base64", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)))
+                    }
+                    attachmentRows = withContext(Dispatchers.IO) {
+                        apiRequest(apiUrl, "/v1/internal/messages/$selectedAttachmentMessageId/attachments",
+                            accessToken = token).optJSONArray("attachments") ?: org.json.JSONArray()
+                    }
+                    status = "پیوست با موفقیت به پیام اضافه شد."
+                } catch (e: Exception) { status = e.message ?: "ارسال پیوست ناموفق بود." }
+                finally { busy = false }
+            }
+        }
+    }
     val isOwner = role == "owner"
     val announcementTargetTokens = announcementBranch.normalizedDigits()
         .split(Regex("[,،\\s]+")).filter { it.isNotBlank() }
@@ -4085,6 +4140,35 @@ private fun CommunicationsScreen(
                 }
                 status = "اطلاعات ارتباطات به‌روز شد"
             } catch (e: Exception) { status = e.message ?: "دریافت اطلاعات ناموفق بود" }
+            finally { busy = false }
+        }
+    }
+
+    fun loadAttachments(messageId: Int) {
+        selectedAttachmentMessageId = messageId
+        scope.launch {
+            try {
+                attachmentRows = withContext(Dispatchers.IO) {
+                    apiRequest(apiUrl, "/v1/internal/messages/$messageId/attachments",
+                        accessToken = token).optJSONArray("attachments") ?: org.json.JSONArray()
+                }
+                status = if (attachmentRows.length() == 0) "برای این پیام پیوستی ثبت نشده است." else "فهرست پیوست‌ها دریافت شد."
+            } catch (e: Exception) { status = e.message ?: "دریافت پیوست‌ها ناموفق بود." }
+        }
+    }
+
+    fun downloadAttachment(messageId: Int, attachment: JSONObject) {
+        scope.launch {
+            busy = true
+            try {
+                val id = attachment.optInt("id")
+                val bytes = withContext(Dispatchers.IO) {
+                    apiDownload(apiUrl, "/v1/internal/messages/$messageId/attachments/$id", token)
+                }
+                pendingAttachmentBytes = bytes
+                pendingAttachmentName = attachment.optString("filename", "attachment")
+                saveAttachment.launch(pendingAttachmentName)
+            } catch (e: Exception) { status = e.message ?: "دریافت فایل ناموفق بود." }
             finally { busy = false }
         }
     }
@@ -4327,6 +4411,27 @@ private fun CommunicationsScreen(
                     Text("$branchText • ${m.optString("sender_username")} • ${m.optString("status")}",
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(m.optString("body"))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(enabled = !busy, onClick = {
+                            selectedAttachmentMessageId = m.optInt("id")
+                            pickAttachment.launch(arrayOf("application/pdf", "image/jpeg", "image/png", "text/plain"))
+                        }, modifier = Modifier.weight(1f)) { Text("افزودن پیوست") }
+                        TextButton(enabled = !busy, onClick = { loadAttachments(m.optInt("id")) },
+                            modifier = Modifier.weight(1f)) { Text("نمایش پیوست‌ها") }
+                    }
+                    if (selectedAttachmentMessageId == m.optInt("id")) {
+                        for (attachmentIndex in 0 until attachmentRows.length()) {
+                            val attachment = attachmentRows.optJSONObject(attachmentIndex) ?: continue
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(attachment.optString("filename") + " • " +
+                                    attachment.optLong("size_bytes") / 1024 + " KB",
+                                    modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                                TextButton(enabled = !busy, onClick = {
+                                    downloadAttachment(m.optInt("id"), attachment)
+                                }) { Text("ذخیره") }
+                            }
+                        }
+                    }
                     if (m.optString("reply").isNotBlank()) {
                         Text("پاسخ مدیریت: ${m.optString("reply")}", color = MaterialTheme.colorScheme.secondary)
                     }
