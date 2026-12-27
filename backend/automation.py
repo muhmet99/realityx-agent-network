@@ -145,6 +145,31 @@ def validate_scenario_graph(spec: ScenarioSpec) -> dict:
     return {"valid": True, "errors": [], "execution_order": order}
 
 
+def validate_agent_references(spec: ScenarioSpec) -> list[str]:
+    """Require every explicitly assigned agent to exist and be active."""
+    references = [step.agent_id for step in spec.steps if step.agent_id]
+    if not references:
+        return []
+    unique_ids = sorted(set(references))
+    placeholders = ",".join("?" for _ in unique_ids)
+    try:
+        with _connect() as db:
+            rows = db.execute(
+                f"SELECT id,status FROM agents WHERE id IN ({placeholders})",
+                unique_ids,
+            ).fetchall()
+    except sqlite3.OperationalError:
+        return ["Agent registry is not initialized."]
+    states = {row["id"]: row["status"] for row in rows}
+    errors = []
+    for agent_id in unique_ids:
+        if agent_id not in states:
+            errors.append(f"Assigned agent '{agent_id}' does not exist.")
+        elif states[agent_id] != "active":
+            errors.append(f"Assigned agent '{agent_id}' is not active (status: {states[agent_id]}).")
+    return errors
+
+
 def _scenario_row(scenario_id: str):
     with _connect() as db:
         row = db.execute(
@@ -227,6 +252,11 @@ def validate_scenario(scenario_id: str):
         ).fetchone()
         spec = ScenarioSpec.model_validate(json.loads(version["spec_json"]))
         result = validate_scenario_graph(spec)
+        if result["valid"]:
+            agent_errors = validate_agent_references(spec)
+            if agent_errors:
+                result["valid"] = False
+                result["errors"].extend(agent_errors)
         db.execute(
             "UPDATE automation_scenario_versions SET validation_json = ? "
             "WHERE scenario_id = ? AND version = ?",
