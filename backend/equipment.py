@@ -8,7 +8,7 @@ from sqlalchemy import Date, DateTime, ForeignKey, Integer, String, UniqueConstr
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from auth import AuditEvent, Base, User, current_user, get_db
-from business import current_cash_on_hand, require_branch
+from business import current_cash_on_hand, require_branch, require_open_cash_session
 from accounting import post_source_journal
 
 router = APIRouter(prefix="/v1", tags=["equipment"])
@@ -268,6 +268,7 @@ def update_repair(repair_id: int, data: RepairUpdate,
         raise HTTPException(status_code=409, detail="درخواست نهایی‌شده قابل ویرایش نیست.")
     effective_cost = data.cost_toman if user.role in {"owner", "branch_manager", "accountant"} and data.cost_toman is not None else row.cost_toman
     if data.status == "completed" and data.payment_method == "cash" and effective_cost > 0:
+        require_open_cash_session(row.branch_id, db)
         if effective_cost > current_cash_on_hand(row.branch_id, db):
             raise HTTPException(status_code=409, detail="موجودی نقدی صندوق برای پرداخت هزینه تعمیر کافی نیست.")
     row.status = data.status
