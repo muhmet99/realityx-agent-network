@@ -127,6 +127,7 @@ def open_cash_session(data: OpenSessionInput, user: User = Depends(current_user)
                 description=f"{memo} شعبه #{row.branch_id}",
                 created_by=user.id, source_key=f"cash-session-open:{row.id}",
                 lines=journal_lines)
+            db.add(AuditEvent(actor_user_id=user.id, action="cash_session_opening_adjustment"))
     try:
         db.commit()
     except IntegrityError:
