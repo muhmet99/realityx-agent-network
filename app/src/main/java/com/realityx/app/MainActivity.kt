@@ -1161,6 +1161,7 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
     var description by remember { mutableStateOf("") }
     var serviceTitle by remember { mutableStateOf("") }
     var servicePrice by remember { mutableStateOf("") }
+    var editingServiceId by remember { mutableStateOf(-1) }
     var payment by remember { mutableStateOf("cash") }
     var editingOrderId by remember { mutableStateOf(-1) }
     var receiptLabel by remember { mutableStateOf("") }
@@ -1269,8 +1270,12 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
                 for (i in 0 until services.length()) {
                     val item = services.optJSONObject(i) ?: continue
                     val id = item.optInt("id")
-                    OutlinedButton(enabled = !busy, onClick = { selectedService = id },
-                        modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(enabled = !busy, onClick = {
+                        selectedService = id
+                        editingServiceId = id
+                        serviceTitle = item.optString("title")
+                        servicePrice = item.optString("price_toman")
+                    }, modifier = Modifier.fillMaxWidth()) {
                         Text((if (selectedService == id) "✓ " else "") + item.optString("title") +
                             " • " + item.optLong("price_toman") + " تومان / " + item.optString("unit"))
                     }
@@ -1310,7 +1315,7 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
             }
             if (role in setOf("owner", "branch_manager", "accountant")) {
                 Divider()
-                Text("افزودن تعرفه جدید", fontWeight = FontWeight.SemiBold)
+                Text(if (editingServiceId > 0) "ویرایش تعرفه انتخاب‌شده" else "افزودن تعرفه جدید", fontWeight = FontWeight.SemiBold)
                 OutlinedTextField(serviceTitle, { serviceTitle = it }, label = { Text("نام خدمت") },
                     modifier = Modifier.fillMaxWidth(), singleLine = true)
                 OutlinedTextField(servicePrice, { servicePrice = it.normalizedDigits() },
@@ -1323,15 +1328,47 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
                         busy = true
                         try {
                             withContext(Dispatchers.IO) {
-                                apiRequest(apiUrl, "/v1/services", "POST", token,
-                                    JSONObject().put("branch_id", branch).put("title", serviceTitle.trim())
-                                        .put("unit", "خدمت").put("price_toman", price))
+                                val payload = JSONObject().put("title", serviceTitle.trim())
+                                    .put("unit", "خدمت").put("price_toman", price).put("is_active", true)
+                                if (editingServiceId > 0) {
+                                    apiRequest(apiUrl, "/v1/services/" + editingServiceId, "PATCH", token, payload)
+                                } else {
+                                    payload.put("branch_id", branch)
+                                    apiRequest(apiUrl, "/v1/services", "POST", token, payload)
+                                }
                             }
+                            message = if (editingServiceId > 0) "تعرفه ویرایش شد؛ سفارش‌های قبلی با قیمت ثبت‌شده خود باقی می‌مانند." else "تعرفه جدید ثبت شد."
+                            editingServiceId = -1
                             serviceTitle = ""; servicePrice = ""; refresh()
                         } catch (e: Exception) { message = e.message ?: "ثبت تعرفه ناموفق بود." }
                         finally { busy = false }
                     }
-                }, modifier = Modifier.fillMaxWidth()) { Text("ثبت تعرفه شعبه") }
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (editingServiceId > 0) "ذخیره تغییر تعرفه" else "ثبت تعرفه شعبه")
+                }
+                if (editingServiceId > 0) {
+                    OutlinedButton(enabled = !busy, onClick = {
+                        scope.launch {
+                            busy = true
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    apiRequest(apiUrl, "/v1/services/" + editingServiceId, "PATCH", token,
+                                        JSONObject().put("title", serviceTitle.trim())
+                                            .put("unit", "خدمت").put("price_toman", servicePrice.normalizedDigits()
+                                                .filter(Char::isDigit).toLongOrNull() ?: 0L)
+                                            .put("is_active", false))
+                                }
+                                message = "تعرفه غیرفعال شد و سفارش‌های قبلی حفظ شدند."
+                                editingServiceId = -1; selectedService = -1
+                                serviceTitle = ""; servicePrice = ""; refresh()
+                            } catch (e: Exception) { message = e.message ?: "غیرفعال‌سازی تعرفه ناموفق بود." }
+                            finally { busy = false }
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("غیرفعال‌سازی تعرفه") }
+                    OutlinedButton(enabled = !busy, onClick = {
+                        editingServiceId = -1; serviceTitle = ""; servicePrice = ""
+                    }, modifier = Modifier.fillMaxWidth()) { Text("انصراف از ویرایش تعرفه") }
+                }
             }
             Divider()
             Text("سفارش‌های اخیر", fontWeight = FontWeight.SemiBold)
