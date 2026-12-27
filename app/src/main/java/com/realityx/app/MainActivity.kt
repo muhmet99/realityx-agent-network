@@ -1935,6 +1935,9 @@ private fun UserManagementPanel(apiUrl: String, token: String) {
     var busy by remember { mutableStateOf(false) }
     var resetUserId by remember { mutableStateOf("") }
     var resetPassword by remember { mutableStateOf("") }
+    var editUserId by remember { mutableStateOf("") }
+    var editRole by remember { mutableStateOf("staff") }
+    var editBranches by remember { mutableStateOf("") }
 
     fun refresh() {
         scope.launch {
@@ -2004,6 +2007,37 @@ private fun UserManagementPanel(apiUrl: String, token: String) {
                         val ids = user.optJSONArray("branch_ids")
                         val assigned = if (ids == null) "" else (0 until ids.length()).joinToString("،") { ids.optString(it) }
                         Text("نقش: ${user.optString("role")} • شعب: $assigned • ${if (user.optBoolean("is_active")) "فعال" else "غیرفعال"}")
+                        if (editUserId == user.optString("id")) {
+                            Text("ویرایش نقش و شعب مجاز", fontWeight = FontWeight.SemiBold)
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf("staff" to "کارمند", "branch_manager" to "مدیر شعبه", "accountant" to "حسابدار", "warehouse" to "انباردار", "technician" to "تکنسین").forEach { item ->
+                                    FilterChip(selected = editRole == item.first, onClick = { editRole = item.first }, label = { Text(item.second) })
+                                }
+                            }
+                            OutlinedTextField(editBranches, { editBranches = it.normalizedDigits() },
+                                label = { Text("شعب مجاز با ویرگول؛ مثال ۱،۳،۵") }, modifier = Modifier.fillMaxWidth())
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(enabled = !busy && editBranches.split(Regex("[,،\\s]+")).filter { it.isNotBlank() }.isNotEmpty() &&
+                                    editBranches.split(Regex("[,،\\s]+")).filter { it.isNotBlank() }.all { (it.toIntOrNull() ?: 0) in 1..9 } &&
+                                    editBranches.split(Regex("[,،\\s]+")).filter { it.isNotBlank() }.distinct().size == editBranches.split(Regex("[,،\\s]+")).filter { it.isNotBlank() }.size,
+                                    onClick = {
+                                        scope.launch {
+                                            busy = true
+                                            try {
+                                                val ids = org.json.JSONArray()
+                                                editBranches.split(Regex("[,،\\s]+")).filter { it.isNotBlank() }.forEach { ids.put(it.toInt()) }
+                                                withContext(Dispatchers.IO) {
+                                                    apiRequest(apiUrl, "/v1/auth/users/${user.optString("id")}", "PATCH", token,
+                                                        JSONObject().put("role", editRole).put("branch_ids", ids))
+                                                }
+                                                editUserId = ""; message = "نقش و شعب مجاز به‌روزرسانی شد."; refresh()
+                                            } catch (e: Exception) { message = e.message ?: "ویرایش دسترسی ناموفق بود." }
+                                            finally { busy = false }
+                                        }
+                                    }) { Text("ذخیره دسترسی") }
+                                TextButton(onClick = { editUserId = "" }) { Text("لغو") }
+                            }
+                        }
                         if (resetUserId == user.optString("id")) {
                             OutlinedTextField(resetPassword, { resetPassword = it },
                                 label = { Text("رمز جدید حداقل ۱۲ نویسه") }, modifier = Modifier.fillMaxWidth())
@@ -2027,6 +2061,11 @@ private fun UserManagementPanel(apiUrl: String, token: String) {
                             }
                         } else {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = {
+                                    editUserId = user.optString("id")
+                                    editRole = user.optString("role", "staff")
+                                    editBranches = assigned
+                                }) { Text("ویرایش نقش/شعب") }
                                 TextButton(onClick = { resetUserId = user.optString("id"); resetPassword = "" }) {
                                     Text("بازنشانی رمز")
                                 }
