@@ -66,12 +66,47 @@ private data class BranchUi(val number: Int, val title: String, val subtitle: St
 
 private object LocalSnapshotStore {
     private const val PREFS = "mahdyar_local_snapshot"
-    fun user(context: Context): JSONObject = try {
-        JSONObject(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("user", "{}") ?: "{}")
-    } catch (_: Exception) { JSONObject() }
+    private const val KEY_ALIAS = "mahdyar_snapshot_aes_v1"
+    private const val IV_KEY = "snapshot_iv"
+    private const val DATA_KEY = "snapshot_data"
+
+    private fun secretKey(): javax.crypto.SecretKey {
+        val store = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val existing = store.getKey(KEY_ALIAS, null) as? javax.crypto.SecretKey
+        if (existing != null) return existing
+        val generator = javax.crypto.KeyGenerator.getInstance(
+            android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore"
+        )
+        generator.init(android.security.keystore.KeyGenParameterSpec.Builder(
+            KEY_ALIAS,
+            android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or
+                android.security.keystore.KeyProperties.PURPOSE_DECRYPT
+        ).setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setRandomizedEncryptionRequired(true).build())
+        return generator.generateKey()
+    }
+
+    private fun read(context: Context): JSONObject = try {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val iv = prefs.getString(IV_KEY, null) ?: return JSONObject()
+        val data = prefs.getString(DATA_KEY, null) ?: return JSONObject()
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.DECRYPT_MODE, secretKey(),
+            javax.crypto.spec.GCMParameterSpec(128, android.util.Base64.decode(iv, android.util.Base64.NO_WRAP)))
+        JSONObject(String(
+            cipher.doFinal(android.util.Base64.decode(data, android.util.Base64.NO_WRAP)),
+            Charsets.UTF_8
+        ))
+    } catch (_: Exception) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+        JSONObject()
+    }
+
+    fun user(context: Context): JSONObject = read(context).optJSONObject("user") ?: JSONObject()
+
     fun branches(context: Context): List<BranchUi> = try {
-        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("branches", "[]") ?: "[]"
-        val array = org.json.JSONArray(raw)
+        val array = read(context).optJSONArray("branches") ?: org.json.JSONArray()
         (0 until array.length()).mapNotNull { index ->
             val item = array.optJSONObject(index) ?: return@mapNotNull null
             val id = item.optInt("id")
@@ -79,15 +114,23 @@ private object LocalSnapshotStore {
             if (id !in 1..9 || name.isBlank()) null else BranchUi(id, name, "آخرین اطلاعات ذخیره‌شده")
         }
     } catch (_: Exception) { emptyList() }
-    fun dashboard(context: Context): JSONObject = try {
-        JSONObject(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("dashboard", "{}") ?: "{}")
-    } catch (_: Exception) { JSONObject() }
+
+    fun dashboard(context: Context): JSONObject = read(context).optJSONObject("dashboard") ?: JSONObject()
+
     fun save(context: Context, user: JSONObject, branchResponse: JSONObject, dashboard: JSONObject) {
+        val snapshot = JSONObject()
+            .put("user", user)
+            .put("branches", branchResponse.optJSONArray("branches") ?: org.json.JSONArray())
+            .put("dashboard", dashboard)
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, secretKey())
+        val encrypted = cipher.doFinal(snapshot.toString().toByteArray(Charsets.UTF_8))
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString("user", user.toString())
-            .putString("branches", (branchResponse.optJSONArray("branches") ?: org.json.JSONArray()).toString())
-            .putString("dashboard", dashboard.toString()).apply()
+            .putString(IV_KEY, android.util.Base64.encodeToString(cipher.iv, android.util.Base64.NO_WRAP))
+            .putString(DATA_KEY, android.util.Base64.encodeToString(encrypted, android.util.Base64.NO_WRAP))
+            .apply()
     }
+
     fun clear(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
     }
