@@ -371,6 +371,13 @@ def confirm_assistant_command(command_id: int, user: User = Depends(current_user
         raise HTTPException(status_code=403, detail="تأیید این فرمان برای شما مجاز نیست.")
     if command.status != "pending":
         raise HTTPException(status_code=409, detail="این فرمان قبلاً نهایی یا لغو شده است.")
+    created_at = command.created_at
+    if created_at.tzinfo is None:
+        created_at = created_at.replace(tzinfo=timezone.utc)
+    if datetime.now(timezone.utc) - created_at > timedelta(minutes=10):
+        command.status = "expired"
+        db.commit()
+        raise HTTPException(status_code=410, detail="مهلت تأیید فرمان تمام شده است؛ لطفاً فرمان را دوباره بگویید.")
     payload = json.loads(command.payload_json)
     if command.intent == "sale":
         if user.role not in {"owner", "branch_manager", "staff"}:
