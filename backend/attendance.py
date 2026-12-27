@@ -352,6 +352,7 @@ class PayrollRecord(Base):
     net_payable_toman: Mapped[int] = mapped_column(Integer)
     note: Mapped[str] = mapped_column(String(500), default="")
     status: Mapped[str] = mapped_column(String(12), default="draft", index=True)
+    payment_method: Mapped[str | None] = mapped_column(String(12), nullable=True)
     created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     paid_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
@@ -399,7 +400,8 @@ def _payroll_dict(row: PayrollRecord, db: Session):
         "late_minutes": row.late_minutes, "late_deduction_toman": row.late_deduction_toman,
         "manual_deduction_toman": row.manual_deduction_toman,
         "net_payable_toman": row.net_payable_toman, "note": row.note,
-        "status": row.status, "created_at": row.created_at.isoformat(),
+        "status": row.status, "payment_method": row.payment_method,
+        "created_at": row.created_at.isoformat(),
         "paid_at": row.paid_at.isoformat() if row.paid_at else None,
     }
 
@@ -578,6 +580,7 @@ def mark_payroll_paid(payroll_id: int, data: PayrollPaymentInput,
             lines=[("5200", "هزینه حقوق و دستمزد", row.net_payable_toman, 0),
                    (payment_account, "پرداخت حقوق", 0, row.net_payable_toman)])
         row.status = "paid"
+        row.payment_method = data.payment_method
         row.paid_by = user.id
         row.paid_at = now
         db.add(AuditEvent(actor_user_id=user.id, action="payroll_paid", target_user_id=row.user_id))
