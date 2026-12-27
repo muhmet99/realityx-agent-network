@@ -570,7 +570,7 @@ private fun MahdyarApp(context: Context) {
                         }
                     }
                     MainTab.REPORTS -> ReportsScreen(padding, apiUrl, token)
-                    MainTab.ACCOUNT -> AccountScreen(padding, serverStatus, apiUrl, token, signedInUser.optString("role")) {
+                    MainTab.ACCOUNT -> AccountScreen(padding, serverStatus, apiUrl, token, signedInUser.optString("role"), branches) {
                         scope.launch {
                             if (token.isNotBlank()) {
                                 try { withContext(Dispatchers.IO) { apiRequest(apiUrl, "/v1/auth/logout", "POST", token, JSONObject()) } } catch (_: Exception) {}
@@ -1909,7 +1909,7 @@ private fun ReportsScreen(padding: PaddingValues, apiUrl: String, token: String)
 
 
 @Composable
-private fun AccountScreen(padding: PaddingValues, status: String, apiUrl: String, token: String, role: String, onLogout: () -> Unit) {
+private fun AccountScreen(padding: PaddingValues, status: String, apiUrl: String, token: String, role: String, branches: List<BranchUi>, onLogout: () -> Unit) {
     val context = LocalContext.current
     Column(Modifier.fillMaxSize().padding(padding).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         ScreenHeading("حساب و تنظیمات", "مدیریت حساب اختصاصی و اتصال")
@@ -1923,7 +1923,7 @@ private fun AccountScreen(padding: PaddingValues, status: String, apiUrl: String
             }
         }
         if (role in setOf("owner", "branch_manager", "accountant")) {
-            LedgerPanel(apiUrl, token)
+            LedgerPanel(apiUrl, token, branches)
         }
         if (role == "owner") {
             Button(
@@ -1944,9 +1944,9 @@ private fun AccountScreen(padding: PaddingValues, status: String, apiUrl: String
 
 
 @Composable
-private fun LedgerPanel(apiUrl: String, token: String) {
+private fun LedgerPanel(apiUrl: String, token: String, branches: List<BranchUi>) {
     val scope = rememberCoroutineScope()
-    var branchId by remember { mutableStateOf("1") }
+    var branchId by remember(branches) { mutableStateOf(branches.firstOrNull()?.number?.toString().orEmpty()) }
     var balance by remember { mutableStateOf(JSONObject()) }
     var journals by remember { mutableStateOf(org.json.JSONArray()) }
     var message by remember { mutableStateOf("برای مشاهده تراز آزمایشی، شعبه را انتخاب کنید.") }
@@ -1954,10 +1954,10 @@ private fun LedgerPanel(apiUrl: String, token: String) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("دفتر کل و تراز آزمایشی", fontWeight = FontWeight.Bold)
-            OutlinedTextField(branchId, { branchId = it.normalizedDigits().filter(Char::isDigit) }, label = { Text("شماره شعبه (۱ تا ۹)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(branchId, { branchId = it.normalizedDigits().filter(Char::isDigit) }, label = { Text("شعبه مجاز شما") }, supportingText = { Text("فقط شعب تخصیص‌یافته به حساب شما قابل انتخاب است.") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             Button(enabled = !busy && token.isNotBlank(), onClick = {
                 val branch = branchId.toIntOrNull()
-                if (branch == null || branch !in 1..9) { message = "شماره شعبه نامعتبر است." } else {
+                if (branch == null || branches.none { it.number == branch }) { message = "این شعبه در دسترسی حساب شما نیست." } else {
                     busy = true
                     scope.launch {
                         try {
