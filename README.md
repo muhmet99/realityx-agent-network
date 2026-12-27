@@ -21,12 +21,17 @@ This branch is an early scaffold, not a production-ready platform:
 - Automation scenarios have a versioned JSON contract, immutable version history, dependency-graph validation, export and safe revalidated import.
 - High/critical-risk scenario definitions cannot disable human approval.
 - A durable run control plane records step state, approval decisions, idempotency keys and append-only audit events; queued runs are not executed yet.
+- A persistent agent registry provides ten Persian role templates, configurable agent records, bounded budgets, validated tool allowlists and append-only change history. Registry mutations fail closed unless a server-side admin secret is configured.
 - Run lifecycle API tests cover approval/rejection, cancellation before execution, duplicate-request protection and audit immutability.
 - Unit and HTTP-level API tests cover dependency ordering, unknown dependencies, cycles, critical-risk approval policy, persistence/version history, and safe import/export.
 - The API does not execute generic scenarios yet; n8n dispatch, prompt-to-plan generation, authenticated approver identities and executor integration remain future work. Keep the API loopback-only.
 - The current web UI is still a starter simulation interface.
 - Two n8n workflow exports handle simulation intake and turns; they are inactive until imported and activated in a running n8n instance.
 - Independent multi-agent runtime, persistent semantic memory, real PBX/SIP calls, marketplace installation and native Android app are not yet implemented.
+
+## Agent registry
+
+See [docs/AGENT_REGISTRY.md](docs/AGENT_REGISTRY.md) for role templates, registry APIs, permission declarations and the non-executable status of registered agents.
 
 ## Run control plane
 
