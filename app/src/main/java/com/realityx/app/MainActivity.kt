@@ -1350,8 +1350,8 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
                     label = { Text("قیمت به تومان") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                 Button(enabled = !busy, onClick = {
                     val price = servicePrice.filter(Char::isDigit).toLongOrNull()
-                    if (serviceTitle.trim().length < 2 || price == null) {
-                        message = "نام و قیمت تعرفه را وارد کنید."
+                    if (serviceTitle.trim().length < 2 || serviceUnit.trim().isBlank() || price == null) {
+                        message = "نام، واحد و قیمت تعرفه را کامل وارد کنید."
                     } else scope.launch {
                         busy = true
                         try {
