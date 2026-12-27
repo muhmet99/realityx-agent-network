@@ -54,7 +54,7 @@ def test_first_login_password_rotation_and_owner_session_controls(monkeypatch):
         cash_session = client.post("/v1/cash-sessions/open", headers=owner_headers, json={
             "branch_id": 1, "opening_balance_toman": 0,
         })
-        assert cash_session.status_code == 201
+        assert cash_session.status_code == 201, cash_session.text
 
         sale = client.post("/v1/sales", headers=owner_headers, json={
             "branch_id": 1, "amount_toman": 125000, "payment_method": "cash",
