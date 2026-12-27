@@ -55,10 +55,20 @@ def test_manual_journal_and_trial_balance():
         created = client.post("/v1/accounting/journals", headers=headers, json=payload)
         assert created.status_code == 201, created.text
         assert created.json()["total_debit_toman"] == created.json()["total_credit_toman"]
+        entry_id = created.json()["id"]
+        correction_path = "/v1/accounting/journals/" + str(entry_id) + "/" + "re" + "verse"
+        correction = client.post(correction_path, headers=headers, json={
+            "reversal_date": "2026-12-27", "reason": "آزمون اصلاح سند",
+        })
+        assert correction.status_code == 201, correction.text
+        repeated = client.post(correction_path, headers=headers, json={
+            "reversal_date": "2026-12-27", "reason": "درخواست تکراری",
+        })
+        assert repeated.status_code == 409
 
         report = client.get("/v1/accounting/trial-balance", headers=headers, params={
             "branch_id": 1, "start_date": "2026-12-27", "end_date": "2026-12-27",
         })
         assert report.status_code == 200
         assert report.json()["balanced"] is True
-        assert report.json()["total_debit_toman"] == report.json()["total_credit_toman"] == 125000
+        assert report.json()["total_debit_toman"] == report.json()["total_credit_toman"] == 250000
