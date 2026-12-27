@@ -268,3 +268,29 @@ def export_scenario(scenario_id: str):
             ],
         },
     }
+
+
+@router.post("/import", status_code=201)
+def import_scenario(payload: dict):
+    """Import only a validated current scenario definition; never import runtime state."""
+    if payload.get("format") != "realityx-scenario" or payload.get("export_version") != 1:
+        raise HTTPException(status_code=422, detail="Unsupported scenario export format")
+    exported = payload.get("scenario")
+    if not isinstance(exported, dict):
+        raise HTTPException(status_code=422, detail="Missing scenario export")
+    versions = exported.get("versions")
+    current_version = exported.get("current_version")
+    if not isinstance(versions, list) or not isinstance(current_version, int) or current_version < 1:
+        raise HTTPException(status_code=422, detail="Invalid scenario version history")
+    matches = [item for item in versions if isinstance(item, dict) and item.get("version") == current_version]
+    if len(matches) != 1 or not isinstance(matches[0].get("spec"), dict):
+        raise HTTPException(status_code=422, detail="Current scenario version is missing or ambiguous")
+    try:
+        spec = ScenarioSpec.model_validate(matches[0]["spec"])
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid scenario specification: {exc}") from exc
+    graph = validate_scenario_graph(spec)
+    if not graph["valid"]:
+        raise HTTPException(status_code=422, detail={"message": "Scenario graph is invalid", **graph})
+    # Imported IDs, statuses, validation claims and historical versions are intentionally ignored.
+    return create_scenario(spec)
