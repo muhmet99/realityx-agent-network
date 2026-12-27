@@ -4,12 +4,15 @@ This module records run intent, approval decisions and audit events. It does not
 execute steps or call external tools; execution is deliberately gated for a
 later, separately authorized runtime.
 """
+import hashlib
+import hmac
 import json
 import os
+import secrets
 import sqlite3
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 
@@ -54,7 +57,10 @@ def init_run_store() -> None:
                 requested_by TEXT NOT NULL,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
-                error TEXT
+                error TEXT,
+                worker_id TEXT,
+                lease_token_hash TEXT,
+                lease_expires_at TEXT
             )
         """)
         db.execute("""
@@ -98,6 +104,10 @@ def init_run_store() -> None:
                 FOREIGN KEY(run_id) REFERENCES automation_runs(id) ON DELETE CASCADE
             )
         """)
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(automation_runs)")}
+        for name in ("worker_id", "lease_token_hash", "lease_expires_at"):
+            if name not in columns:
+                db.execute(f"ALTER TABLE automation_runs ADD COLUMN {name} TEXT")
         db.execute("CREATE INDEX IF NOT EXISTS idx_automation_runs_created ON automation_runs(created_at DESC)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_automation_steps_run ON automation_run_steps(run_id, position)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_automation_approvals_run ON automation_approvals(run_id, status)")
@@ -119,6 +129,19 @@ class RunCreate(BaseModel):
     scenario_id: str = Field(min_length=1, max_length=80)
     input_data: dict = Field(default_factory=dict)
     requested_by: str = Field(default="local-user", min_length=1, max_length=120)
+
+
+class WorkerClaim(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    worker_id: str = Field(min_length=1, max_length=120)
+    lease_seconds: int = Field(default=120, ge=30, le=900)
+
+
+class WorkerHeartbeat(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    worker_id: str = Field(min_length=1, max_length=120)
+    lease_token: str = Field(min_length=32, max_length=256)
+    lease_seconds: int = Field(default=120, ge=30, le=900)
 
 
 class ApprovalDecision(BaseModel):
@@ -144,6 +167,7 @@ def _get_run_or_404(db, run_id: str):
 
 def _run_detail(db, run_id: str) -> dict:
     run = dict(_get_run_or_404(db, run_id))
+    run.pop("lease_token_hash", None)
     run["input_data"] = json.loads(run.pop("input_json"))
     run["steps"] = [dict(row) for row in db.execute(
         "SELECT id,step_id,position,status,attempt,output_json,error,created_at,updated_at "
@@ -211,7 +235,9 @@ def create_run(payload: RunCreate, idempotency_key: str | None = Header(default=
         now = _now()
         status = "awaiting_approval" if targets else "queued"
         db.execute(
-            "INSERT INTO automation_runs VALUES(?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO automation_runs "
+            "(id,scenario_id,scenario_version,status,input_json,idempotency_key,requested_by,created_at,updated_at,error) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?)",
             (run_id, payload.scenario_id, scenario["current_version"], status,
              json.dumps(payload.input_data, ensure_ascii=False), idempotency_key,
              payload.requested_by, now, now, None),
@@ -234,6 +260,66 @@ def create_run(payload: RunCreate, idempotency_key: str | None = Header(default=
             "approval_count": len(targets), "status": status,
         })
         return _run_detail(db, run_id)
+
+
+
+def _require_worker_token(provided: str | None) -> None:
+    expected = os.getenv("REALITYX_WORKER_TOKEN", "")
+    if not expected:
+        raise HTTPException(status_code=503, detail="Worker access is disabled: REALITYX_WORKER_TOKEN is not configured")
+    if not provided or not hmac.compare_digest(provided, expected):
+        raise HTTPException(status_code=403, detail="Invalid worker credentials")
+
+
+def _lease_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+@router.post("/worker/claim")
+def claim_run(payload: WorkerClaim, worker_token: str | None = Header(default=None, alias="X-Realityx-Worker-Token")):
+    _require_worker_token(worker_token)
+    with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT r.id FROM automation_runs r WHERE r.status='queued' "
+            "AND NOT EXISTS (SELECT 1 FROM automation_approvals a "
+            "WHERE a.run_id=r.id AND a.status IN ('pending','rejected')) "
+            "ORDER BY r.created_at,r.id LIMIT 1"
+        ).fetchone()
+        if row is None:
+            return {"claimed": False, "run": None}
+        run_id = row["id"]
+        lease_token = secrets.token_urlsafe(32)
+        now = datetime.now(timezone.utc)
+        expires = (now + timedelta(seconds=payload.lease_seconds)).isoformat()
+        changed = db.execute(
+            "UPDATE automation_runs SET status='leased',worker_id=?,lease_token_hash=?,lease_expires_at=?,updated_at=? "
+            "WHERE id=? AND status='queued'",
+            (payload.worker_id, _lease_hash(lease_token), expires, now.isoformat(), run_id),
+        ).rowcount
+        if changed != 1:
+            return {"claimed": False, "run": None}
+        _audit(db, run_id, "run.leased", payload.worker_id, {"lease_expires_at": expires, "lease_seconds": payload.lease_seconds})
+        return {"claimed": True, "lease_token": lease_token, "lease_expires_at": expires, "run": _run_detail(db, run_id)}
+
+
+@router.post("/worker/{run_id}/heartbeat")
+def heartbeat_run(run_id: str, payload: WorkerHeartbeat, worker_token: str | None = Header(default=None, alias="X-Realityx-Worker-Token")):
+    _require_worker_token(worker_token)
+    with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        run = _get_run_or_404(db, run_id)
+        if run["status"] != "leased" or run["worker_id"] != payload.worker_id:
+            raise HTTPException(status_code=409, detail="Run is not leased to this worker")
+        now = datetime.now(timezone.utc)
+        if datetime.fromisoformat(run["lease_expires_at"]) <= now:
+            raise HTTPException(status_code=409, detail="Worker lease has expired; explicit recovery is required")
+        if not run["lease_token_hash"] or not hmac.compare_digest(run["lease_token_hash"], _lease_hash(payload.lease_token)):
+            raise HTTPException(status_code=403, detail="Invalid lease token")
+        expires = (now + timedelta(seconds=payload.lease_seconds)).isoformat()
+        db.execute("UPDATE automation_runs SET lease_expires_at=?,updated_at=? WHERE id=?", (expires, now.isoformat(), run_id))
+        _audit(db, run_id, "run.lease_heartbeat", payload.worker_id, {"lease_expires_at": expires, "lease_seconds": payload.lease_seconds})
+        return {"run_id": run_id, "status": "leased", "lease_expires_at": expires}
 
 
 @router.get("")
