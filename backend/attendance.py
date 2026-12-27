@@ -276,9 +276,10 @@ def list_shifts(branch_id: int = Query(ge=1, le=9),
         raise HTTPException(status_code=422, detail="بازه تاریخ نامعتبر است.")
     rows = db.scalars(query.order_by(ShiftAssignment.shift_date, ShiftAssignment.starts_at)
                       .limit(500)).all()
-    return {"shifts": [{"id": x.id, "user_id": x.user_id, "branch_id": x.branch_id,
-        "shift_date": x.shift_date.isoformat(), "starts_at": x.starts_at,
-        "ends_at": x.ends_at, "note": x.note} for x in rows]}
+    return {"shifts": [{"id": x.id, "user_id": x.user_id,
+        "username": (db.get(User, x.user_id).username if db.get(User, x.user_id) else ""),
+        "branch_id": x.branch_id, "shift_date": x.shift_date.isoformat(),
+        "starts_at": x.starts_at, "ends_at": x.ends_at, "note": x.note} for x in rows]}
 
 
 @router.post("/attendance/leaves", status_code=201)
@@ -328,9 +329,11 @@ def list_leaves(branch_id: int | None = Query(default=None, ge=1, le=9),
     if status:
         query = query.where(LeaveRequest.status == status)
     rows = db.scalars(query.order_by(LeaveRequest.created_at.desc()).limit(300)).all()
-    return {"leaves": [{"id": x.id, "user_id": x.user_id, "branch_id": x.branch_id,
-        "start_date": x.start_date.isoformat(), "end_date": x.end_date.isoformat(),
-        "reason": x.reason, "status": x.status, "review_note": x.review_note,
+    return {"leaves": [{"id": x.id, "user_id": x.user_id,
+        "username": (db.get(User, x.user_id).username if db.get(User, x.user_id) else ""),
+        "branch_id": x.branch_id, "start_date": x.start_date.isoformat(),
+        "end_date": x.end_date.isoformat(), "reason": x.reason,
+        "status": x.status, "review_note": x.review_note,
         "created_at": x.created_at.isoformat()} for x in rows]}
 
 
