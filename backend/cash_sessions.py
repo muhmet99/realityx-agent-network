@@ -70,9 +70,27 @@ def open_cash_session(data: OpenSessionInput, user: User = Depends(current_user)
         CashSession.branch_id == data.branch_id, CashSession.status == "open").with_for_update())
     if existing is not None:
         raise HTTPException(status_code=409, detail="برای این شعبه صندوق باز وجود دارد.")
+    previous = db.scalar(select(CashSession).where(
+        CashSession.branch_id == data.branch_id, CashSession.status == "closed")
+        .order_by(CashSession.closed_at.desc()).limit(1))
+    if previous is not None and data.opening_balance_toman != int(previous.counted_balance_toman or 0):
+        raise HTTPException(status_code=409, detail={
+            "message": "موجودی آغازین باید با موجودی شمارش‌شده پایان شیفت قبل برابر باشد.",
+            "previous_counted_balance_toman": int(previous.counted_balance_toman or 0),
+        })
     row = CashSession(branch_id=data.branch_id, opened_by=user.id,
                       opening_balance_toman=data.opening_balance_toman)
     db.add(row)
+    db.flush()
+    if previous is None and data.opening_balance_toman > 0:
+        stamp = row.opened_at or datetime.now(timezone.utc)
+        post_source_journal(db, branch_id=row.branch_id,
+            entry_date=stamp.astimezone(ZoneInfo("Asia/Tehran")).date(),
+            description=f"موجودی افتتاحیه صندوق شعبه #{row.branch_id}",
+            created_by=user.id, source_key=f"cash-session-open:{row.id}", lines=[
+                ("1000", "موجودی افتتاحیه صندوق", data.opening_balance_toman, 0),
+                ("3000", "سرمایه افتتاحیه صندوق", 0, data.opening_balance_toman),
+            ])
     try:
         db.commit()
     except IntegrityError:
