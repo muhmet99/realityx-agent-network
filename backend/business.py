@@ -361,6 +361,17 @@ def list_assistant_commands(limit: int = Query(default=30, ge=1, le=100),
     rows = db.scalars(select(AssistantCommand).where(
         AssistantCommand.user_id == user.id).order_by(
         AssistantCommand.created_at.desc()).limit(limit)).all()
+    now = datetime.now(timezone.utc)
+    changed = False
+    for row in rows:
+        created = row.created_at
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        if row.status == "pending" and now - created > timedelta(minutes=10):
+            row.status = "expired"
+            changed = True
+    if changed:
+        db.commit()
     return {"commands": [{"id": x.id, "intent": x.intent, "branch_id": x.branch_id,
         "status": x.status, "result_ref": x.result_ref,
         "created_at": x.created_at.isoformat()} for x in rows]}
