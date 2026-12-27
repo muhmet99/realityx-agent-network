@@ -108,6 +108,17 @@ class RuntimeApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["status"], "rejected")
 
+    def test_audit_events_are_append_only(self):
+        scenario_id = self.create_validated()
+        created = self.client.post("/v1/automation/runs", json={"scenario_id": scenario_id}).json()
+        event_id = created["audit"][0]["id"]
+        with self.assertRaises(Exception):
+            with runtime._connect() as db:
+                db.execute("UPDATE automation_audit_events SET actor='tampered' WHERE id=?", (event_id,))
+        with self.assertRaises(Exception):
+            with runtime._connect() as db:
+                db.execute("DELETE FROM automation_audit_events WHERE id=?", (event_id,))
+
     def test_cancel_before_execution(self):
         scenario_id = self.create_validated()
         created = self.client.post("/v1/automation/runs", json={"scenario_id": scenario_id}).json()
