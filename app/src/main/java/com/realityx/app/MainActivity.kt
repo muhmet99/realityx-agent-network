@@ -264,7 +264,14 @@ private object PendingStaffMessageQueue {
 
     @Synchronized
     fun enqueue(context: Context, item: PendingStaffMessage) {
-        write(context, read(context).filterNot { it.key == item.key } + item)
+        val existing = read(context).filterNot { it.key == item.key }
+        if (existing.size >= 100) throw IllegalStateException("صف پیام‌های آفلاین پر است؛ ابتدا پیام‌های قبلی را بررسی کنید.")
+        write(context, existing + item)
+    }
+
+    @Synchronized
+    fun remove(context: Context, key: String) {
+        write(context, read(context).filterNot { it.key == key })
     }
 }
 
@@ -284,6 +291,7 @@ private fun syncPendingStaffMessages(context: Context, apiUrl: String, token: St
             remaining.removeAll { it.key == item.key }
             synced++
         } catch (e: ApiHttpException) {
+            if (e.statusCode in setOf(401, 408, 429)) break
             if (e.statusCode in 400..499) {
                 val index = remaining.indexOfFirst { it.key == item.key }
                 if (index >= 0) remaining[index] = item.copy(status = "conflict")
@@ -4465,7 +4473,14 @@ private fun CommunicationsScreen(
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("صف امن پیام‌های ارسال‌نشده • ${pendingMessages.size}", fontWeight = FontWeight.Bold)
                     pendingMessages.forEach { item ->
-                        Text("${item.subject} • " + if (item.status == "conflict") "نیازمند بررسی" else "در انتظار اتصال")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("${item.subject} • " + if (item.status == "conflict") "نیازمند بررسی" else "در انتظار اتصال",
+                                modifier = Modifier.weight(1f))
+                            TextButton(onClick = {
+                                PendingStaffMessageQueue.remove(context, item.key)
+                                pendingMessages = PendingStaffMessageQueue.read(context)
+                            }) { Text("حذف") }
+                        }
                     }
                     Text("متن و شناسه ارسال با رمزنگاری دستگاه محافظت می‌شوند؛ هر پیام پس از اتصال با همان کلید یکتا ارسال می‌شود.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
