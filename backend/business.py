@@ -689,11 +689,15 @@ def update_sale_order_status(order_id: int, data: SaleOrderStatusInput,
     if order is None:
         raise HTTPException(status_code=404, detail="سفارش پیدا نشد.")
     require_branch(user, order.branch_id, db)
+    managers = {"owner", "branch_manager", "accountant"}
     if data.status == "cancelled":
-        if user.role not in {"owner", "branch_manager", "accountant"} and order.created_by != user.id:
+        if user.role not in managers and order.created_by != user.id:
             raise HTTPException(status_code=403, detail="لغو این سفارش برای شما مجاز نیست.")
-    elif user.role not in {"owner", "branch_manager", "accountant"}:
-        raise HTTPException(status_code=403, detail="تغییر وضعیت نهایی سفارش برای نقش شما مجاز نیست.")
+    elif data.status == "completed":
+        if user.role not in managers and not (user.role == "staff" and order.created_by == user.id):
+            raise HTTPException(status_code=403, detail="تکمیل سفارش فقط برای مدیر یا ثبت‌کننده همان سفارش مجاز است.")
+    elif user.role not in managers:
+        raise HTTPException(status_code=403, detail="تأیید سفارش فقط برای مدیر مجاز است.")
     if order.status in {"completed", "cancelled"}:
         raise HTTPException(status_code=409, detail="سفارش نهایی شده و تغییر وضعیت آن مجاز نیست.")
     if data.status == "completed":
