@@ -319,6 +319,245 @@ class LeaveReviewInput(BaseModel):
     review_note: str = Field(default="", max_length=500)
 
 
+class EmployeeCompensation(Base):
+    __tablename__ = "employee_compensation"
+    __table_args__ = (UniqueConstraint("user_id", "branch_id", name="uq_compensation_user_branch"),)
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    branch_id: Mapped[int] = mapped_column(ForeignKey("branches.id"), index=True)
+    monthly_base_toman: Mapped[int] = mapped_column(Integer, default=0)
+    fixed_allowance_toman: Mapped[int] = mapped_column(Integer, default=0)
+    overtime_hourly_toman: Mapped[int] = mapped_column(Integer, default=0)
+    late_hourly_deduction_toman: Mapped[int] = mapped_column(Integer, default=0)
+    updated_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class PayrollRecord(Base):
+    __tablename__ = "payroll_records"
+    __table_args__ = (UniqueConstraint("user_id", "branch_id", "period", name="uq_payroll_user_branch_period"),)
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    branch_id: Mapped[int] = mapped_column(ForeignKey("branches.id"), index=True)
+    period: Mapped[str] = mapped_column(String(7), index=True)
+    monthly_base_toman: Mapped[int] = mapped_column(Integer)
+    fixed_allowance_toman: Mapped[int] = mapped_column(Integer)
+    overtime_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    overtime_pay_toman: Mapped[int] = mapped_column(Integer, default=0)
+    late_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    late_deduction_toman: Mapped[int] = mapped_column(Integer, default=0)
+    manual_deduction_toman: Mapped[int] = mapped_column(Integer, default=0)
+    worked_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    scheduled_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    net_payable_toman: Mapped[int] = mapped_column(Integer)
+    note: Mapped[str] = mapped_column(String(500), default="")
+    status: Mapped[str] = mapped_column(String(12), default="draft", index=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    paid_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class CompensationInput(BaseModel):
+    user_id: str = Field(min_length=1, max_length=36)
+    branch_id: int = Field(ge=1, le=9)
+    monthly_base_toman: int = Field(ge=0, le=10_000_000_000)
+    fixed_allowance_toman: int = Field(default=0, ge=0, le=1_000_000_000)
+    overtime_hourly_toman: int = Field(default=0, ge=0, le=100_000_000)
+    late_hourly_deduction_toman: int = Field(default=0, ge=0, le=100_000_000)
+
+
+class PayrollCreateInput(BaseModel):
+    user_id: str = Field(min_length=1, max_length=36)
+    branch_id: int = Field(ge=1, le=9)
+    period: str = Field(pattern=r"^\\d{4}-(0[1-9]|1[0-2])$")
+    manual_deduction_toman: int = Field(default=0, ge=0, le=1_000_000_000)
+    note: str = Field(default="", max_length=500)
+
+
+def _payroll_manager(user: User, branch_id: int, db: Session):
+    require_branch(user, branch_id, db)
+    if user.role not in {"owner", "accountant"}:
+        raise HTTPException(status_code=403, detail="دسترسی حقوق و دستمزد فقط برای مالک و حسابدار مجاز است.")
+
+
+def _payroll_dict(row: PayrollRecord, db: Session):
+    employee = db.get(User, row.user_id)
+    branch_row = db.get(Branch, row.branch_id)
+    return {
+        "id": row.id, "user_id": row.user_id,
+        "username": employee.username if employee else "",
+        "branch_id": row.branch_id, "branch_name": branch_row.name if branch_row else "",
+        "period": row.period, "monthly_base_toman": row.monthly_base_toman,
+        "fixed_allowance_toman": row.fixed_allowance_toman,
+        "worked_minutes": row.worked_minutes, "scheduled_minutes": row.scheduled_minutes,
+        "overtime_minutes": row.overtime_minutes, "overtime_pay_toman": row.overtime_pay_toman,
+        "late_minutes": row.late_minutes, "late_deduction_toman": row.late_deduction_toman,
+        "manual_deduction_toman": row.manual_deduction_toman,
+        "net_payable_toman": row.net_payable_toman, "note": row.note,
+        "status": row.status, "created_at": row.created_at.isoformat(),
+        "paid_at": row.paid_at.isoformat() if row.paid_at else None,
+    }
+
+
+@router.put("/payroll/compensation")
+def set_compensation(data: CompensationInput, user: User = Depends(current_user),
+                     db: Session = Depends(get_db)):
+    _payroll_manager(user, data.branch_id, db)
+    employee = db.get(User, data.user_id)
+    if employee is None or not employee.is_active or data.branch_id not in {b.id for b in employee.branches}:
+        raise HTTPException(status_code=404, detail="کارمند فعال این شعبه پیدا نشد.")
+    row = db.scalar(select(EmployeeCompensation).where(
+        EmployeeCompensation.user_id == data.user_id,
+        EmployeeCompensation.branch_id == data.branch_id))
+    if row is None:
+        row = EmployeeCompensation(user_id=data.user_id, branch_id=data.branch_id,
+            monthly_base_toman=data.monthly_base_toman,
+            fixed_allowance_toman=data.fixed_allowance_toman,
+            overtime_hourly_toman=data.overtime_hourly_toman,
+            late_hourly_deduction_toman=data.late_hourly_deduction_toman,
+            updated_by=user.id)
+        db.add(row)
+    else:
+        row.monthly_base_toman = data.monthly_base_toman
+        row.fixed_allowance_toman = data.fixed_allowance_toman
+        row.overtime_hourly_toman = data.overtime_hourly_toman
+        row.late_hourly_deduction_toman = data.late_hourly_deduction_toman
+        row.updated_by = user.id
+        row.updated_at = datetime.now(timezone.utc)
+    db.add(AuditEvent(actor_user_id=user.id, action="payroll_compensation_updated",
+                      target_user_id=data.user_id))
+    db.commit()
+    return {"user_id": row.user_id, "branch_id": row.branch_id,
+        "monthly_base_toman": row.monthly_base_toman,
+        "fixed_allowance_toman": row.fixed_allowance_toman,
+        "overtime_hourly_toman": row.overtime_hourly_toman,
+        "late_hourly_deduction_toman": row.late_hourly_deduction_toman}
+
+
+@router.get("/payroll/compensation")
+def get_compensation(branch_id: int = Query(ge=1, le=9),
+                     user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _payroll_manager(user, branch_id, db)
+    rows = db.execute(select(EmployeeCompensation, User.username).join(
+        User, User.id == EmployeeCompensation.user_id).where(
+        EmployeeCompensation.branch_id == branch_id).order_by(User.username)).all()
+    return {"compensation": [{
+        "user_id": row.user_id, "username": username, "branch_id": row.branch_id,
+        "monthly_base_toman": row.monthly_base_toman,
+        "fixed_allowance_toman": row.fixed_allowance_toman,
+        "overtime_hourly_toman": row.overtime_hourly_toman,
+        "late_hourly_deduction_toman": row.late_hourly_deduction_toman,
+    } for row, username in rows]}
+
+
+@router.post("/payroll/generate", status_code=201)
+def generate_payroll(data: PayrollCreateInput, user: User = Depends(current_user),
+                     db: Session = Depends(get_db)):
+    _payroll_manager(user, data.branch_id, db)
+    employee = db.get(User, data.user_id)
+    if employee is None or not employee.is_active or data.branch_id not in {b.id for b in employee.branches}:
+        raise HTTPException(status_code=404, detail="کارمند فعال این شعبه پیدا نشد.")
+    existing = db.scalar(select(PayrollRecord).where(
+        PayrollRecord.user_id == data.user_id, PayrollRecord.branch_id == data.branch_id,
+        PayrollRecord.period == data.period))
+    if existing:
+        raise HTTPException(status_code=409, detail="فیش حقوقی این کارمند برای این ماه قبلاً ساخته شده است.")
+    compensation = db.scalar(select(EmployeeCompensation).where(
+        EmployeeCompensation.user_id == data.user_id,
+        EmployeeCompensation.branch_id == data.branch_id))
+    if compensation is None:
+        raise HTTPException(status_code=409, detail="ابتدا حقوق پایه و نرخ‌های کارکرد این کارمند را تعریف کنید.")
+    year, month = map(int, data.period.split("-"))
+    start_date = date(year, month, 1)
+    end_date = date(year + (month == 12), 1 if month == 12 else month + 1, 1) - timedelta(days=1)
+    zone = ZoneInfo("Asia/Tehran")
+    start_utc = datetime.combine(start_date, time.min, tzinfo=zone).astimezone(timezone.utc)
+    end_utc = datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=zone).astimezone(timezone.utc)
+    shifts = db.scalars(select(ShiftAssignment).where(
+        ShiftAssignment.user_id == data.user_id, ShiftAssignment.branch_id == data.branch_id,
+        ShiftAssignment.shift_date >= start_date, ShiftAssignment.shift_date <= end_date)).all()
+    events = db.scalars(select(AttendanceEvent).where(
+        AttendanceEvent.user_id == data.user_id, AttendanceEvent.branch_id == data.branch_id,
+        AttendanceEvent.created_at >= start_utc, AttendanceEvent.created_at < end_utc
+    ).order_by(AttendanceEvent.created_at, AttendanceEvent.id)).all()
+    events_by_day: dict[date, list[AttendanceEvent]] = {}
+    for event in events:
+        events_by_day.setdefault(event.created_at.astimezone(zone).date(), []).append(event)
+    worked_minutes = 0
+    scheduled_minutes = 0
+    overtime_minutes = 0
+    late_minutes = 0
+    for shift in shifts:
+        planned_start = datetime.combine(shift.shift_date, time.fromisoformat(shift.starts_at), tzinfo=zone)
+        planned_end = datetime.combine(shift.shift_date, time.fromisoformat(shift.ends_at), tzinfo=zone)
+        scheduled = max(0, int((planned_end - planned_start).total_seconds() // 60))
+        scheduled_minutes += scheduled
+        open_at = None
+        first_in = None
+        daily_worked = 0
+        for event in events_by_day.get(shift.shift_date, []):
+            stamp = event.created_at.astimezone(zone)
+            if event.event_type == "check_in" and open_at is None:
+                open_at = stamp
+                if first_in is None:
+                    first_in = stamp
+            elif event.event_type == "check_out" and open_at is not None:
+                daily_worked += max(0, int((stamp - open_at).total_seconds() // 60))
+                open_at = None
+        worked_minutes += daily_worked
+        overtime_minutes += max(0, daily_worked - scheduled)
+        if first_in:
+            late_minutes += max(0, int((first_in - planned_start).total_seconds() // 60))
+    overtime_pay = overtime_minutes * compensation.overtime_hourly_toman // 60
+    late_deduction = late_minutes * compensation.late_hourly_deduction_toman // 60
+    net = max(0, compensation.monthly_base_toman + compensation.fixed_allowance_toman +
+              overtime_pay - late_deduction - data.manual_deduction_toman)
+    row = PayrollRecord(user_id=data.user_id, branch_id=data.branch_id, period=data.period,
+        monthly_base_toman=compensation.monthly_base_toman,
+        fixed_allowance_toman=compensation.fixed_allowance_toman,
+        overtime_minutes=overtime_minutes, overtime_pay_toman=overtime_pay,
+        late_minutes=late_minutes, late_deduction_toman=late_deduction,
+        manual_deduction_toman=data.manual_deduction_toman,
+        worked_minutes=worked_minutes, scheduled_minutes=scheduled_minutes,
+        net_payable_toman=net, note=data.note.strip(), created_by=user.id)
+    db.add(row)
+    db.add(AuditEvent(actor_user_id=user.id, action="payroll_generated", target_user_id=data.user_id))
+    db.commit()
+    db.refresh(row)
+    return {"payroll": _payroll_dict(row, db)}
+
+
+@router.get("/payroll")
+def list_payroll(branch_id: int = Query(ge=1, le=9), period: str | None = None,
+                 user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _payroll_manager(user, branch_id, db)
+    query = select(PayrollRecord).where(PayrollRecord.branch_id == branch_id)
+    if period:
+        if not __import__("re").fullmatch(r"\\d{4}-(0[1-9]|1[0-2])", period):
+            raise HTTPException(status_code=422, detail="ماه حقوق نامعتبر است.")
+        query = query.where(PayrollRecord.period == period)
+    rows = db.scalars(query.order_by(PayrollRecord.period.desc(), PayrollRecord.id.desc()).limit(300)).all()
+    return {"payroll": [_payroll_dict(row, db) for row in rows]}
+
+
+@router.post("/payroll/{payroll_id}/paid")
+def mark_payroll_paid(payroll_id: int, user: User = Depends(current_user),
+                      db: Session = Depends(get_db)):
+    row = db.get(PayrollRecord, payroll_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="فیش حقوقی پیدا نشد.")
+    _payroll_manager(user, row.branch_id, db)
+    if row.status == "paid":
+        raise HTTPException(status_code=409, detail="این فیش قبلاً پرداخت شده است.")
+    row.status = "paid"
+    row.paid_by = user.id
+    row.paid_at = datetime.now(timezone.utc)
+    db.add(AuditEvent(actor_user_id=user.id, action="payroll_paid", target_user_id=row.user_id))
+    db.commit()
+    return {"id": row.id, "status": row.status, "paid_at": row.paid_at.isoformat()}
+
+
 def _attendance_manager(user: User, branch_id: int, db: Session):
     require_branch(user, branch_id, db)
     if user.role not in {"owner", "branch_manager"}:
