@@ -1275,10 +1275,11 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
                         lines.clear()
                         for (j in 0 until orderLines.length()) {
                             val line = orderLines.optJSONObject(j) ?: continue
-                            lines.add(JSONObject().put("service_id", line.optInt("service_id"))
-                                .put("title", line.optString("title"))
+                            val draftLine = JSONObject().put("title", line.optString("title"))
                                 .put("unit_price_toman", line.optLong("unit_price_toman"))
-                                .put("quantity", line.optInt("quantity")))
+                                .put("quantity", line.optInt("quantity"))
+                            if (!line.isNull("service_id")) draftLine.put("service_id", line.optInt("service_id"))
+                            lines.add(draftLine)
                         }
                         description = order.optString("description")
                         editingOrderId = id
