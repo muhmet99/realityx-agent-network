@@ -30,6 +30,7 @@ def test_purchase_receipt_updates_inventory_once_and_records_history():
         purchase = client.post("/v1/purchases", headers=headers, json={
             "branch_id": 1, "supplier_id": supplier.json()["id"],
             "notes": "تست دریافت",
+            "due_date": "2027-01-15", "due_note": "تسویه پایان ماه",
             "lines": [
                 {"item_name": "کاغذ A4", "unit": "بسته", "quantity": 12,
                  "unit_cost_toman": 85000},
@@ -40,6 +41,9 @@ def test_purchase_receipt_updates_inventory_once_and_records_history():
         assert purchase.status_code == 201
         assert purchase.json()["total_toman"] == 1_920_000
         purchase_id = purchase.json()["id"]
+        listed = client.get("/v1/purchases", headers=headers, params={"branch_id": 1})
+        due = next(row for row in listed.json()["purchases"] if row["id"] == purchase_id)
+        assert due["due_date"] == "2027-01-15"
 
         received = client.post(f"/v1/purchases/{purchase_id}/receive", headers=headers)
         assert received.status_code == 200
