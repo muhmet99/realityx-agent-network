@@ -1876,7 +1876,7 @@ private fun EquipmentPanel(apiUrl: String, token: String, branchText: String, ro
                                             .put("instructions", maintenanceInstructions.trim()))
                                 }
                                 message = "برنامه سرویس دوره‌ای ذخیره شد."
-                                loadMaintenance(selectedDevice)
+                                refresh()
                             } catch (e: Exception) { message = e.message ?: "ذخیره برنامه سرویس ناموفق بود." }
                             finally { busy = false }
                         }
@@ -1896,7 +1896,7 @@ private fun EquipmentPanel(apiUrl: String, token: String, branchText: String, ro
                                 }
                                 maintenanceNotes = ""
                                 message = "سرویس دوره‌ای ثبت شد و موعد بعدی محاسبه شد."
-                                loadMaintenance(selectedDevice)
+                                refresh()
                             } catch (e: Exception) { message = e.message ?: "ثبت سرویس ناموفق بود." }
                             finally { busy = false }
                         }
