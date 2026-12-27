@@ -35,3 +35,25 @@ from attendance import distance_m
 def test_geofence_distance_calculation():
     assert distance_m(48.0, 7.0, 48.0, 7.0) == 0
     assert 100 < distance_m(48.0, 7.0, 48.001, 7.0) < 120
+
+
+
+def test_payroll_period_accepts_valid_month_and_rejects_invalid_month():
+    import pytest
+    from pydantic import ValidationError
+    from attendance import PayrollCreateInput
+
+    valid = PayrollCreateInput(
+        user_id="employee-uuid",
+        branch_id=1,
+        period="2026-12",
+    )
+    assert valid.period == "2026-12"
+
+    for invalid_period in ("2026-00", "2026-13", "2026-1", "26-12"):
+        with pytest.raises(ValidationError):
+            PayrollCreateInput(
+                user_id="employee-uuid",
+                branch_id=1,
+                period=invalid_period,
+            )
