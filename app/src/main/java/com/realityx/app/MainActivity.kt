@@ -1177,6 +1177,7 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
     var manualPrice by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var serviceTitle by remember { mutableStateOf("") }
+    var serviceUnit by remember { mutableStateOf("خدمت") }
     var servicePrice by remember { mutableStateOf("") }
     var editingServiceId by remember { mutableStateOf(-1) }
     var payment by remember { mutableStateOf("cash") }
@@ -1295,6 +1296,7 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
                         selectedService = id
                         editingServiceId = id
                         serviceTitle = item.optString("title")
+                        serviceUnit = item.optString("unit", "خدمت")
                         servicePrice = item.optString("price_toman")
                     }, modifier = Modifier.fillMaxWidth()) {
                         Text((if (selectedService == id) "✓ " else "") + item.optString("title") +
@@ -1342,6 +1344,8 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
                 Text(if (editingServiceId > 0) "ویرایش تعرفه انتخاب‌شده" else "افزودن تعرفه جدید", fontWeight = FontWeight.SemiBold)
                 OutlinedTextField(serviceTitle, { serviceTitle = it }, label = { Text("نام خدمت") },
                     modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(serviceUnit, { serviceUnit = it }, label = { Text("واحد (برگ، عدد، صفحه و...)") },
+                    modifier = Modifier.fillMaxWidth(), singleLine = true)
                 OutlinedTextField(servicePrice, { servicePrice = it.normalizedDigits() },
                     label = { Text("قیمت به تومان") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                 Button(enabled = !busy, onClick = {
@@ -1353,7 +1357,7 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
                         try {
                             withContext(Dispatchers.IO) {
                                 val payload = JSONObject().put("title", serviceTitle.trim())
-                                    .put("unit", "خدمت").put("price_toman", price).put("is_active", true)
+                                    .put("unit", serviceUnit.trim()).put("price_toman", price).put("is_active", true)
                                 if (editingServiceId > 0) {
                                     apiRequest(apiUrl, "/v1/services/" + editingServiceId, "PUT", token, payload)
                                 } else {
@@ -1363,7 +1367,7 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
                             }
                             message = if (editingServiceId > 0) "تعرفه ویرایش شد؛ سفارش‌های قبلی با قیمت ثبت‌شده خود باقی می‌مانند." else "تعرفه جدید ثبت شد."
                             editingServiceId = -1
-                            serviceTitle = ""; servicePrice = ""; refresh()
+                            serviceTitle = ""; serviceUnit = "خدمت"; servicePrice = ""; refresh()
                         } catch (e: Exception) { message = e.message ?: "ثبت تعرفه ناموفق بود." }
                         finally { busy = false }
                     }
@@ -1378,19 +1382,19 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
                                 withContext(Dispatchers.IO) {
                                     apiRequest(apiUrl, "/v1/services/" + editingServiceId, "PUT", token,
                                         JSONObject().put("title", serviceTitle.trim())
-                                            .put("unit", "خدمت").put("price_toman", servicePrice.normalizedDigits()
+                                            .put("unit", serviceUnit.trim()).put("price_toman", servicePrice.normalizedDigits()
                                                 .filter(Char::isDigit).toLongOrNull() ?: 0L)
                                             .put("is_active", false))
                                 }
                                 message = "تعرفه غیرفعال شد و سفارش‌های قبلی حفظ شدند."
                                 editingServiceId = -1; selectedService = -1
-                                serviceTitle = ""; servicePrice = ""; refresh()
+                                serviceTitle = ""; serviceUnit = "خدمت"; servicePrice = ""; refresh()
                             } catch (e: Exception) { message = e.message ?: "غیرفعال‌سازی تعرفه ناموفق بود." }
                             finally { busy = false }
                         }
                     }, modifier = Modifier.fillMaxWidth()) { Text("غیرفعال‌سازی تعرفه") }
                     OutlinedButton(enabled = !busy, onClick = {
-                        editingServiceId = -1; serviceTitle = ""; servicePrice = ""
+                        editingServiceId = -1; serviceTitle = ""; serviceUnit = "خدمت"; servicePrice = ""
                     }, modifier = Modifier.fillMaxWidth()) { Text("انصراف از ویرایش تعرفه") }
                 }
             }
