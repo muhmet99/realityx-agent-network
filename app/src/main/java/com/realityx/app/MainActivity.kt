@@ -3334,6 +3334,7 @@ private fun InventoryPanel(apiUrl: String, token: String, branches: List<BranchU
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = kind == "in", onClick = { kind = "in" }, label = { Text("ورود") })
                     FilterChip(selected = kind == "out", onClick = { kind = "out" }, label = { Text("خروج") })
+                    FilterChip(selected = kind == "waste", onClick = { kind = "waste" }, label = { Text("ضایعات") })
                 }
                 Button(enabled = !busy && name.trim().length >= 2 && (qty.toIntOrNull() ?: 0) > 0,
                     onClick = {
