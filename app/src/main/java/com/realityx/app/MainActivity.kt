@@ -1404,9 +1404,12 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
                         for (j in 0 until orderLines.length()) {
                             val line = orderLines.optJSONObject(j) ?: continue
                             val draftLine = JSONObject().put("title", line.optString("title"))
-                                .put("unit_price_toman", line.optLong("unit_price_toman"))
                                 .put("quantity", line.optInt("quantity"))
-                            if (!line.isNull("service_id")) draftLine.put("service_id", line.optInt("service_id"))
+                            if (!line.isNull("service_id")) {
+                                draftLine.put("service_id", line.optInt("service_id"))
+                            } else {
+                                draftLine.put("unit_price_toman", line.optLong("unit_price_toman"))
+                            }
                             lines.add(draftLine)
                         }
                         description = order.optString("description")
