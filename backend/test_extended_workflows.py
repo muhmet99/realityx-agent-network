@@ -181,6 +181,13 @@ def test_financial_export_cash_reconciliation_repairs_and_attendance():
             "lines": [{"service_id": service_id, "quantity": 3}],
             "description": "تغییر تعداد مجاز",
         }).status_code == 200
+        completed_staff_order = client.patch("/v1/orders/" + str(staff_order.json()["id"]),
+            headers=staff_headers, json={"status": "completed", "payment_method": "card"})
+        assert completed_staff_order.status_code == 200
+        assert completed_staff_order.json()["status"] == "completed"
+        assert completed_staff_order.json()["sale_id"] is not None
+        assert client.patch("/v1/orders/" + str(staff_order.json()["id"]),
+            headers=staff_headers, json={"status": "completed", "payment_method": "card"}).status_code == 409
 
         event = {"branch_id": 1, "latitude": 35.6892, "longitude": 51.3890,
                  "accuracy_m": 10}
