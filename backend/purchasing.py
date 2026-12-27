@@ -9,7 +9,7 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from auth import AuditEvent, Base, User, current_user, get_db
 from accounting import post_source_journal
-from business import InventoryItem, InventoryMovement, require_branch
+from business import InventoryItem, InventoryMovement, require_branch, require_open_cash_session
 
 router = APIRouter(prefix="/v1", tags=["purchasing"])
 
@@ -211,6 +211,8 @@ def pay_supplier(supplier_id: int, data: SupplierPaymentInput,
     balance = purchased - returned - paid
     if data.amount_toman > balance:
         raise HTTPException(status_code=409, detail="مبلغ پرداخت از بدهی ثبت‌شده به تأمین‌کننده بیشتر است.")
+    if data.payment_method == "cash":
+        require_open_cash_session(data.branch_id, db)
     if balance <= 0:
         raise HTTPException(status_code=409, detail="برای این تأمین‌کننده بدهی قابل پرداختی ثبت نشده است.")
     if data.payment_method == "cash" and data.amount_toman > current_cash_on_hand(data.branch_id, db):
