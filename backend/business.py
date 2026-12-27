@@ -697,9 +697,12 @@ def list_inventory(branch_id: int = Query(ge=1, le=9),
     require_branch(user, branch_id, db)
     items = db.scalars(select(InventoryItem).where(
         InventoryItem.branch_id == branch_id).order_by(InventoryItem.name)).all()
+    minimums = {row.item_id: row.minimum_quantity for row in db.scalars(
+        select(InventoryMinimumStock).where(InventoryMinimumStock.branch_id == branch_id)).all()}
     return {"branch_id": branch_id, "items": [
         {"id": item.id, "name": item.name, "unit": item.unit,
-         "quantity": item.quantity, "updated_at": item.updated_at.isoformat()}
+         "quantity": item.quantity, "minimum_quantity": minimums.get(item.id, 0),
+         "updated_at": item.updated_at.isoformat()}
         for item in items
     ]}
 
