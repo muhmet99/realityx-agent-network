@@ -1519,6 +1519,15 @@ private fun AttendancePanel(apiUrl: String, token: String, branchText: String, r
     var longitude by remember { mutableStateOf("") }
     var radius by remember { mutableStateOf("150") }
     var history by remember { mutableStateOf(org.json.JSONArray()) }
+    var staffList by remember { mutableStateOf(org.json.JSONArray()) }
+    var leaveList by remember { mutableStateOf(org.json.JSONArray()) }
+    var selectedStaffId by remember { mutableStateOf("") }
+    var shiftDate by remember { mutableStateOf(LocalDate.now().toString()) }
+    var shiftStart by remember { mutableStateOf("08:00") }
+    var shiftEnd by remember { mutableStateOf("16:00") }
+    var leaveStart by remember { mutableStateOf(LocalDate.now().toString()) }
+    var leaveEnd by remember { mutableStateOf(LocalDate.now().toString()) }
+    var leaveReason by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("ثبت حضور و خروج با موقعیت مکانی شعبه انجام می‌شود.") }
     var busy by remember { mutableStateOf(false) }
 
@@ -1583,7 +1592,74 @@ private fun AttendancePanel(apiUrl: String, token: String, branchText: String, r
             permissionLauncher.launch(android.Manifest.permission.ACCESS_FINE_LOCATION)
         } else submitEvent(kind)
     }
-    LaunchedEffect(branchText, token) { refreshHistory() }
+    fun refreshWorkforce() {
+        if (branch == null || role !in setOf("owner", "branch_manager")) return
+        scope.launch {
+            try {
+                val pair = withContext(Dispatchers.IO) {
+                    val staff = apiRequest(apiUrl, "/v1/attendance/staff?branch_id=" + branch, accessToken = token)
+                        .optJSONArray("staff") ?: org.json.JSONArray()
+                    val leaves = apiRequest(apiUrl, "/v1/attendance/leaves?branch_id=" + branch + "&status=pending",
+                        accessToken = token).optJSONArray("leaves") ?: org.json.JSONArray()
+                    staff to leaves
+                }
+                staffList = pair.first
+                leaveList = pair.second
+                if (selectedStaffId.isBlank() && staffList.length() > 0)
+                    selectedStaffId = staffList.optJSONObject(0)?.optString("id").orEmpty()
+            } catch (e: Exception) { message = e.message ?: "دریافت برنامه کارکنان ناموفق بود." }
+        }
+    }
+    fun submitLeave() {
+        if (branch == null || leaveReason.trim().length < 3 || leaveStart.isBlank() || leaveEnd.isBlank()) {
+            message = "تاریخ‌ها و علت مرخصی را کامل وارد کنید."; return
+        }
+        scope.launch {
+            busy = true
+            try {
+                withContext(Dispatchers.IO) {
+                    apiRequest(apiUrl, "/v1/attendance/leaves", "POST", token,
+                        JSONObject().put("branch_id", branch).put("start_date", leaveStart)
+                            .put("end_date", leaveEnd).put("reason", leaveReason.trim()))
+                }
+                leaveReason = ""
+                message = "درخواست مرخصی ثبت شد."
+                refreshWorkforce()
+            } catch (e: Exception) { message = e.message ?: "ثبت مرخصی ناموفق بود." }
+            finally { busy = false }
+        }
+    }
+    fun reviewLeave(id: Int, status: String) {
+        scope.launch {
+            busy = true
+            try {
+                withContext(Dispatchers.IO) {
+                    apiRequest(apiUrl, "/v1/attendance/leaves/" + id, "PATCH", token,
+                        JSONObject().put("status", status))
+                }
+                message = if (status == "approved") "مرخصی تأیید شد." else "درخواست مرخصی رد شد."
+                refreshWorkforce()
+            } catch (e: Exception) { message = e.message ?: "بررسی مرخصی ناموفق بود." }
+            finally { busy = false }
+        }
+    }
+    fun createShift() {
+        if (branch == null || selectedStaffId.isBlank()) { message = "ابتدا کارمند را انتخاب کنید."; return }
+        scope.launch {
+            busy = true
+            try {
+                withContext(Dispatchers.IO) {
+                    apiRequest(apiUrl, "/v1/attendance/shifts", "POST", token,
+                        JSONObject().put("user_id", selectedStaffId).put("branch_id", branch)
+                            .put("shift_date", shiftDate).put("starts_at", shiftStart)
+                            .put("ends_at", shiftEnd))
+                }
+                message = "شیفت کارمند ثبت شد."
+            } catch (e: Exception) { message = e.message ?: "ثبت شیفت ناموفق بود." }
+            finally { busy = false }
+        }
+    }
+    LaunchedEffect(branchText, token) { refreshHistory(); refreshWorkforce() }
 
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1642,6 +1718,59 @@ private fun AttendancePanel(apiUrl: String, token: String, branchText: String, r
             }
             OutlinedButton(enabled = !busy, onClick = { refreshHistory() },
                 modifier = Modifier.fillMaxWidth()) { Text("دریافت سابقه حضور") }
+            if (role in setOf("staff", "technician", "branch_manager")) {
+                Divider()
+                Text("درخواست مرخصی", fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(leaveStart, { leaveStart = it.normalizedDigits() },
+                    label = { Text("تاریخ شروع (YYYY-MM-DD)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(leaveEnd, { leaveEnd = it.normalizedDigits() },
+                    label = { Text("تاریخ پایان (YYYY-MM-DD)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(leaveReason, { leaveReason = it },
+                    label = { Text("علت درخواست") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+                Button(enabled = !busy, onClick = { submitLeave() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("ارسال درخواست مرخصی")
+                }
+            }
+            if (role in setOf("owner", "branch_manager")) {
+                Divider()
+                Text("برنامه‌ریزی شیفت کارکنان", fontWeight = FontWeight.SemiBold)
+                if (staffList.length() == 0) Text("برای این شعبه کارمند فعالی ثبت نشده است.")
+                for (i in 0 until staffList.length()) {
+                    val employee = staffList.optJSONObject(i) ?: continue
+                    val id = employee.optString("id")
+                    OutlinedButton(enabled = !busy, onClick = { selectedStaffId = id },
+                        modifier = Modifier.fillMaxWidth()) {
+                        Text((if (selectedStaffId == id) "✓ " else "") + employee.optString("username") +
+                            " • " + employee.optString("role"))
+                    }
+                }
+                OutlinedTextField(shiftDate, { shiftDate = it.normalizedDigits() },
+                    label = { Text("تاریخ شیفت (YYYY-MM-DD)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(shiftStart, { shiftStart = it.normalizedDigits() },
+                        label = { Text("شروع (HH:MM)") }, modifier = Modifier.weight(1f), singleLine = true)
+                    OutlinedTextField(shiftEnd, { shiftEnd = it.normalizedDigits() },
+                        label = { Text("پایان (HH:MM)") }, modifier = Modifier.weight(1f), singleLine = true)
+                }
+                Button(enabled = !busy && selectedStaffId.isNotBlank(), onClick = { createShift() },
+                    modifier = Modifier.fillMaxWidth()) { Text("ثبت شیفت انتخاب‌شده") }
+                Divider()
+                Text("درخواست‌های مرخصی در انتظار", fontWeight = FontWeight.SemiBold)
+                for (i in 0 until leaveList.length()) {
+                    val leave = leaveList.optJSONObject(i) ?: continue
+                    Text("کارمند: " + leave.optString("user_id") + " • " +
+                        leave.optString("start_date") + " تا " + leave.optString("end_date") +
+                        "\\nعلت: " + leave.optString("reason"))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(enabled = !busy, onClick = { reviewLeave(leave.optInt("id"), "approved") },
+                            modifier = Modifier.weight(1f)) { Text("تأیید") }
+                        OutlinedButton(enabled = !busy, onClick = { reviewLeave(leave.optInt("id"), "rejected") },
+                            modifier = Modifier.weight(1f)) { Text("رد") }
+                    }
+                }
+                OutlinedButton(enabled = !busy, onClick = { refreshWorkforce() },
+                    modifier = Modifier.fillMaxWidth()) { Text("به‌روزرسانی شیفت و مرخصی") }
+            }
             Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
             for (i in 0 until history.length()) {
                 val item = history.optJSONObject(i) ?: continue
