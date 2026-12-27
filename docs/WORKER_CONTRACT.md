@@ -33,7 +33,7 @@ Expired leases are deliberately not returned to the queue automatically. An inte
 
 - The API has no general user authentication or RBAC; worker token protects only these internal worker endpoints.
 - The worker lease does not authorize any tool by itself. A future executor must re-check agent allowlists, scenario approvals, budgets and action-level idempotency immediately before each side effect.
-- There is no step claim/reporting endpoint, n8n webhook dispatch, cancellation handshake or automatic recovery yet.
+- There is no n8n webhook dispatch or automatic lease recovery yet.
 - SQLite transactions provide single-database serialization for this single-device phase; this is not a distributed multi-host queue.
 
 
@@ -50,3 +50,18 @@ blocks remaining pending steps; automatic retries are not enabled.
 
 This endpoint records worker-reported state only. It does not execute a step,
 verify the truth of a worker's output, or grant permission to invoke a tool.
+
+
+## Cooperative cancellation
+
+A user cancellation request against a leased/running run sets cancel_requested_at
+and appends run.cancel_requested; it does not pretend an in-flight side effect
+has been rolled back. The next heartbeat returns cancel_requested=true. The
+worker must stop scheduling new steps, safely stop or finish any active step,
+report its final state, then call
+POST /v1/automation/runs/{run_id}/cancel-ack with worker_id and lease_token.
+Acknowledgement is rejected while any step is still marked running. On
+acknowledgement, pending steps are marked cancelled, the run becomes cancelled
+and the lease hash is cleared. If the worker disappears, the run remains leased
+with a cancellation request and requires operator recovery; the API does not
+fake a successful cancellation.
