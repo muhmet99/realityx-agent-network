@@ -422,6 +422,8 @@ def return_purchase(purchase_id: int, data: PurchaseReturnInput,
     now = datetime.now(timezone.utc)
     for purchase_line, item, quantity, line_total in normalized:
         item.quantity -= quantity
+        if item.quantity == 0:
+            item.average_unit_cost_toman = 0
         item.updated_at = now
         db.add(PurchaseReturnLine(return_id=row.id, purchase_line_id=purchase_line.id,
             item_name=purchase_line.item_name, quantity=quantity,
@@ -487,7 +489,10 @@ def receive_purchase(purchase_id: int, user: User = Depends(current_user), db: S
             db.flush()
         if item.unit != line.unit:
             raise HTTPException(status_code=409, detail=f"واحد کالای {line.item_name} با انبار متفاوت است.")
+        previous_value = item.quantity * item.average_unit_cost_toman
+        incoming_value = line.quantity * line.unit_cost_toman
         item.quantity += line.quantity
+        item.average_unit_cost_toman = (previous_value + incoming_value) // item.quantity if item.quantity else 0
         item.updated_at = datetime.now(timezone.utc)
         db.add(InventoryMovement(item_id=item.id, branch_id=purchase.branch_id,
                                  created_by=user.id, movement_type="in",
