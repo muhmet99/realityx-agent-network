@@ -1301,6 +1301,7 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
                         if (role in setOf("owner", "branch_manager", "accountant") &&
                             (!item.isNull("branch_id") || role == "owner")) {
                             TextButton(enabled = !busy, onClick = {
+                                selectedService = id
                                 editingServiceId = id
                                 serviceTitle = item.optString("title")
                                 serviceUnit = item.optString("unit", "خدمت")
