@@ -112,6 +112,7 @@ class InventoryItem(Base):
     name: Mapped[str] = mapped_column(String(120))
     unit: Mapped[str] = mapped_column(String(24), default="عدد")
     quantity: Mapped[int] = mapped_column(Integer, default=0)
+    average_unit_cost_toman: Mapped[int] = mapped_column(Integer, default=0)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
@@ -1026,10 +1027,29 @@ def list_inventory(branch_id: int = Query(ge=1, le=9),
         select(InventoryMinimumStock).where(InventoryMinimumStock.branch_id == branch_id)).all()}
     return {"branch_id": branch_id, "items": [
         {"id": item.id, "name": item.name, "unit": item.unit,
-         "quantity": item.quantity, "minimum_quantity": minimums.get(item.id, 0),
+         "quantity": item.quantity, "average_unit_cost_toman": item.average_unit_cost_toman,
+         "stock_value_toman": item.quantity * item.average_unit_cost_toman,
+         "minimum_quantity": minimums.get(item.id, 0),
          "updated_at": item.updated_at.isoformat()}
         for item in items
     ]}
+
+
+@router.get("/inventory/valuation")
+def inventory_valuation(branch_id: int = Query(ge=1, le=9),
+                         user: User = Depends(current_user), db: Session = Depends(get_db)):
+    require_branch(user, branch_id, db)
+    if user.role not in {"owner", "branch_manager", "accountant", "warehouse"}:
+        raise HTTPException(status_code=403, detail="گزارش ارزش موجودی برای نقش شما مجاز نیست.")
+    items = db.scalars(select(InventoryItem).where(
+        InventoryItem.branch_id == branch_id).order_by(InventoryItem.name)).all()
+    rows = [{"item_id": item.id, "name": item.name, "unit": item.unit,
+        "quantity": item.quantity, "average_unit_cost_toman": item.average_unit_cost_toman,
+        "stock_value_toman": item.quantity * item.average_unit_cost_toman}
+        for item in items]
+    return {"branch_id": branch_id, "items": rows,
+        "total_stock_value_toman": sum(row["stock_value_toman"] for row in rows),
+        "unvalued_items": sum(1 for row in rows if row["quantity"] > 0 and row["average_unit_cost_toman"] == 0)}
 
 
 @router.get("/inventory/alerts")
@@ -1107,6 +1127,8 @@ def create_inventory_stocktake(data: InventoryStocktakeInput,
                 created_by=user.id, movement_type=movement_type, quantity=abs(difference),
                 description=f"اصلاح انبارگردانی #{stocktake.id}"))
             item.quantity = count.counted_quantity
+            if item.quantity == 0:
+                item.average_unit_cost_toman = 0
             item.updated_at = now
         results.append({"item_id": item.id, "name": item.name,
             "system_quantity": before, "counted_quantity": count.counted_quantity,
@@ -1181,6 +1203,8 @@ def adjust_inventory(data: InventoryAdjustmentInput,
     if new_quantity < 0:
         raise HTTPException(status_code=409, detail="موجودی کافی نیست؛ خروجی بیشتر از موجودی مجاز نیست.")
     item.quantity = new_quantity
+    if item.quantity == 0:
+        item.average_unit_cost_toman = 0
     item.updated_at = datetime.now(timezone.utc)
     movement = InventoryMovement(item_id=item.id, branch_id=data.branch_id, created_by=user.id,
                                  movement_type=data.movement_type, quantity=data.quantity,
@@ -1218,8 +1242,13 @@ def transfer_inventory(data: InventoryTransferInput,
         target = InventoryItem(branch_id=data.target_branch_id, name=name, unit=unit, quantity=0)
         db.add(target)
         db.flush()
+    moved_value = data.quantity * source.average_unit_cost_toman
+    target_value = target.quantity * target.average_unit_cost_toman
     source.quantity -= data.quantity
     target.quantity += data.quantity
+    target.average_unit_cost_toman = (target_value + moved_value) // target.quantity if target.quantity else 0
+    if source.quantity == 0:
+        source.average_unit_cost_toman = 0
     now = datetime.now(timezone.utc)
     source.updated_at = now
     target.updated_at = now
