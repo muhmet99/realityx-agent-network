@@ -1064,7 +1064,7 @@ private fun OperationsScreen(
             }
             when (advancedModule) {
                 "cash" -> if (role in setOf("owner", "branch_manager", "accountant")) CashSessionPanel(apiUrl, token, branchId)
-                "purchase" -> if (role in setOf("owner", "branch_manager", "accountant", "warehouse")) PurchasingPanel(apiUrl, token, branchId)
+                "purchase" -> if (role in setOf("owner", "branch_manager", "accountant", "warehouse")) PurchasingPanel(apiUrl, token, branchId, role)
                 "equipment" -> if (role in setOf("owner", "branch_manager", "technician")) EquipmentPanel(apiUrl, token, branchId, role)
                 "attendance" -> if (role in setOf("owner", "branch_manager", "staff", "technician")) AttendancePanel(apiUrl, token, branchId, role)
             }
@@ -1499,7 +1499,7 @@ private fun CashSessionPanel(apiUrl: String, token: String, branchText: String) 
 }
 
 @Composable
-private fun PurchasingPanel(apiUrl: String, token: String, branchText: String) {
+private fun PurchasingPanel(apiUrl: String, token: String, branchText: String, role: String) {
     var suppliers by remember { mutableStateOf(org.json.JSONArray()) }
     var purchases by remember { mutableStateOf(org.json.JSONArray()) }
     var supplierName by remember { mutableStateOf("") }
@@ -1704,7 +1704,7 @@ private fun PurchasingPanel(apiUrl: String, token: String, branchText: String) {
                             (if (purchase.optString("due_date").isNotBlank()) " • سررسید: " + purchase.optString("due_date") else ""),
                             style = MaterialTheme.typography.bodySmall)
                     }
-                    if (purchase.optString("status") == "received") {
+                    if (purchase.optString("status") == "received" && role in setOf("owner", "branch_manager", "warehouse")) {
                         TextButton(enabled = !busy, onClick = {
                             selectedReturnLineId = -1
                             loadPurchaseReturnDetails(purchase.optInt("id"))
