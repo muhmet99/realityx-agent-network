@@ -126,7 +126,7 @@ def close_cash_session(session_id: int, data: CloseSessionInput,
         if row.discrepancy_toman > 0:
             lines = [
                 ("1000", "کسری/اضافه صندوق؛ وجه شمارش‌شده بیشتر است", variance, 0),
-                ("5300", "اضافه صندوق", 0, variance),
+                ("4200", "اضافه صندوق", 0, variance),
             ]
         else:
             lines = [
