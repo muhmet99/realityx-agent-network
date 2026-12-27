@@ -1762,6 +1762,9 @@ private fun AccountScreen(padding: PaddingValues, status: String, apiUrl: String
                 Button(onClick = onLogout, modifier = Modifier.fillMaxWidth()) { Text("خروج امن از حساب") }
             }
         }
+        if (role in setOf("owner", "branch_manager", "accountant")) {
+            LedgerPanel(apiUrl, token)
+        }
         if (role == "owner") {
             Button(
                 onClick = {
@@ -1779,6 +1782,46 @@ private fun AccountScreen(padding: PaddingValues, status: String, apiUrl: String
 }
 
 
+
+@Composable
+private fun LedgerPanel(apiUrl: String, token: String) {
+    val scope = rememberCoroutineScope()
+    var branchId by remember { mutableStateOf("1") }
+    var balance by remember { mutableStateOf(JSONObject()) }
+    var message by remember { mutableStateOf("برای مشاهده تراز آزمایشی، شعبه را انتخاب کنید.") }
+    var busy by remember { mutableStateOf(false) }
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("دفتر کل و تراز آزمایشی", fontWeight = FontWeight.Bold)
+            OutlinedTextField(branchId, { branchId = it.normalizedDigits().filter(Char::isDigit) }, label = { Text("شماره شعبه (۱ تا ۹)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            Button(enabled = !busy && token.isNotBlank(), onClick = {
+                val branch = branchId.toIntOrNull()
+                if (branch == null || branch !in 1..9) { message = "شماره شعبه نامعتبر است." } else {
+                    busy = true
+                    scope.launch {
+                        try { balance = withContext(Dispatchers.IO) { apiRequest(apiUrl, "/v1/accounting/trial-balance?branch_id=" + branch, accessToken = token) }; message = if (balance.optBoolean("balanced")) "تراز آزمایشی متوازن است." else "هشدار: جمع بدهکار و بستانکار برابر نیست." }
+                        catch (e: Exception) { message = e.message ?: "دریافت تراز ناموفق بود." }
+                        finally { busy = false }
+                    }
+                }
+            }, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "در حال دریافت…" else "دریافت تراز حساب‌ها") }
+            Text(message, color = if (message.contains("هشدار")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            if (balance.has("accounts")) {
+                MetricCard("جمع بدهکار", balance.optLong("total_debit_toman").toString(), "تومان", Modifier.fillMaxWidth())
+                MetricCard("جمع بستانکار", balance.optLong("total_credit_toman").toString(), "تومان", Modifier.fillMaxWidth())
+                val accounts = balance.optJSONArray("accounts") ?: org.json.JSONArray()
+                for (i in 0 until accounts.length()) {
+                    val item = accounts.optJSONObject(i) ?: continue
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(item.optString("code") + " • " + item.optString("name"), modifier = Modifier.weight(1f))
+                        Text(item.optLong("balance_toman").toString() + " تومان")
+                    }
+                    Divider()
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun UserManagementPanel(apiUrl: String, token: String) {
