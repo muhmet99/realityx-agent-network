@@ -1113,6 +1113,9 @@ private fun PurchasingPanel(apiUrl: String, token: String, branchText: String) {
     var supplierName by remember { mutableStateOf("") }
     var supplierPhone by remember { mutableStateOf("") }
     var selectedSupplier by remember { mutableStateOf("") }
+    var supplierBalance by remember { mutableStateOf(JSONObject()) }
+    var supplierPaymentAmount by remember { mutableStateOf("") }
+    var supplierPaymentMethod by remember { mutableStateOf("cash") }
     var itemName by remember { mutableStateOf("") }
     var quantity by remember { mutableStateOf("1") }
     var unit by remember { mutableStateOf("بسته") }
@@ -1169,6 +1172,46 @@ private fun PurchasingPanel(apiUrl: String, token: String, branchText: String) {
                         onClick = { selectedSupplier = supplier.optString("id") },
                         label = { Text(supplier.optString("name")) })
                 }
+            }
+            if (selectedSupplier.isNotBlank()) {
+                Text("مانده بدهی و تسویه تأمین‌کننده", fontWeight = FontWeight.SemiBold)
+                OutlinedButton(enabled = !busy, onClick = {
+                    scope.launch {
+                        try {
+                            supplierBalance = withContext(Dispatchers.IO) {
+                                apiRequest(apiUrl, "/v1/suppliers/" + selectedSupplier + "/balance?branch_id=" + branch, accessToken = token)
+                            }
+                        } catch (e: Exception) { message = e.message ?: "دریافت مانده ناموفق بود." }
+                    }
+                }, modifier = Modifier.fillMaxWidth()) { Text("محاسبه مانده بدهی") }
+                if (supplierBalance.optInt("supplier_id") == selectedSupplier.toIntOrNull()) {
+                    MetricCard("مانده بدهی", supplierBalance.optLong("balance_due_toman").toString(), "تومان", Modifier.fillMaxWidth())
+                }
+                OutlinedTextField(supplierPaymentAmount, { supplierPaymentAmount = it.normalizedDigits().filter(Char::isDigit) },
+                    label = { Text("مبلغ تسویه (تومان)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = supplierPaymentMethod == "cash", onClick = { supplierPaymentMethod = "cash" }, label = { Text("نقدی") })
+                    FilterChip(selected = supplierPaymentMethod == "card", onClick = { supplierPaymentMethod = "card" }, label = { Text("بانکی") })
+                }
+                Button(enabled = !busy && (supplierPaymentAmount.toLongOrNull() ?: 0L) > 0 && branch != null,
+                    onClick = {
+                        scope.launch {
+                            busy = true
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    apiRequest(apiUrl, "/v1/suppliers/" + selectedSupplier + "/payments", "POST", token,
+                                        JSONObject().put("branch_id", branch).put("amount_toman", supplierPaymentAmount.toLong())
+                                            .put("payment_method", supplierPaymentMethod).put("memo", "تسویه از اپ مهدیار"))
+                                }
+                                supplierPaymentAmount = ""
+                                supplierBalance = withContext(Dispatchers.IO) {
+                                    apiRequest(apiUrl, "/v1/suppliers/" + selectedSupplier + "/balance?branch_id=" + branch, accessToken = token)
+                                }
+                                message = "تسویه ثبت و در دفتر حسابداری درج شد."
+                            } catch (e: Exception) { message = e.message ?: "ثبت تسویه ناموفق بود." }
+                            finally { busy = false }
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("ثبت تسویه تأمین‌کننده") }
             }
             Divider()
             OutlinedTextField(itemName, { itemName = it }, label = { Text("نام کالا") },
