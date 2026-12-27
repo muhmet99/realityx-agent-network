@@ -34,7 +34,10 @@ executed by these endpoints.
 - `GET /v1/automation/runs/{run_id}` — read steps, approvals and audit events.
 - `POST /v1/automation/runs/{run_id}/approvals/{approval_id}` — approve or
   reject a pending approval.
-- `POST /v1/automation/runs/{run_id}/cancel` — cancel before execution starts.\n- `POST /v1/automation/runs/worker/claim` — atomically lease an approved queued run.\n- `POST /v1/automation/runs/worker/{run_id}/heartbeat` — renew an active lease.\n- `POST /v1/automation/runs/worker/{run_id}/steps/{step_id}/report` — report a lease-owned step state transition.
+- `POST /v1/automation/runs/{run_id}/cancel` — cancel immediately before execution, or request cooperative cancellation during a lease.
+- `POST /v1/automation/runs/worker/claim` — atomically lease an approved queued run.
+- `POST /v1/automation/runs/worker/{run_id}/heartbeat` — renew an active lease.
+- `POST /v1/automation/runs/worker/{run_id}/steps/{step_id}/report` — report a lease-owned step state transition.
 - `POST /v1/automation/runs/worker/{run_id}/cancel-ack` — acknowledge cooperative cancellation after active steps stop.
 
 ## Safety and current limitations
