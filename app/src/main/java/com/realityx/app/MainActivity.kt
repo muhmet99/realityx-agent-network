@@ -275,6 +275,63 @@ private fun createFinancialReportPdf(report: JSONObject, startDate: String, endD
     }
 }
 
+private fun createPayrollPdf(row: JSONObject): ByteArray {
+    val lines = listOf(
+        "مهدیار | فیش حقوق و دستمزد",
+        "",
+        "کارمند: ${row.optString("username")}",
+        "شعبه: ${row.optString("branch_name")}",
+        "دوره حقوق: ${row.optString("period")}",
+        "",
+        "حقوق پایه: ${row.optLong("monthly_base_toman")} تومان",
+        "مزایای ثابت: ${row.optLong("fixed_allowance_toman")} تومان",
+        "اضافه‌کاری: ${row.optInt("overtime_minutes")} دقیقه",
+        "مبلغ اضافه‌کاری: ${row.optLong("overtime_pay_toman")} تومان",
+        "تأخیر: ${row.optInt("late_minutes")} دقیقه",
+        "کسر تأخیر: ${row.optLong("late_deduction_toman")} تومان",
+        "سایر کسورات: ${row.optLong("manual_deduction_toman")} تومان",
+        "",
+        "مبلغ خالص قابل پرداخت: ${row.optLong("net_payable_toman")} تومان",
+        "وضعیت: " + if (row.optString("status") == "paid") "پرداخت‌شده" else "در انتظار پرداخت",
+        "",
+        "توضیحات: ${row.optString("note")}",
+        "",
+        "این فیش بر اساس اطلاعات ثبت‌شده در سامانه مهدیار تهیه شده است."
+    ).joinToString("\n")
+    val paint = TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 14f
+        color = android.graphics.Color.BLACK
+        typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.NORMAL)
+    }
+    val width = 595
+    val height = 842
+    val margin = 48
+    val layout = StaticLayout.Builder.obtain(lines, 0, lines.length, paint, width - margin * 2)
+        .setAlignment(AndroidTextLayout.Alignment.ALIGN_OPPOSITE)
+        .setTextDirection(TextDirectionHeuristics.RTL)
+        .setLineSpacing(7f, 1.2f)
+        .build()
+    val document = PdfDocument()
+    try {
+        val page = document.startPage(PdfDocument.PageInfo.Builder(width, height, 1).create())
+        page.canvas.drawColor(android.graphics.Color.WHITE)
+        page.canvas.save()
+        page.canvas.translate(margin.toFloat(), margin.toFloat())
+        layout.draw(page.canvas)
+        page.canvas.restore()
+        val footer = TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 10f
+            color = android.graphics.Color.DKGRAY
+            textAlign = android.graphics.Paint.Align.CENTER
+        }
+        page.canvas.drawText("MAHDYAR", width / 2f, height - 22f, footer)
+        document.finishPage(page)
+        val output = java.io.ByteArrayOutputStream()
+        document.writeTo(output)
+        return output.toByteArray()
+    } finally { document.close() }
+}
+
 private fun apiDownload(baseUrl: String, path: String, accessToken: String): ByteArray {
     val connection = (URL(baseUrl.trimEnd('/') + path).openConnection() as HttpURLConnection).apply {
         requestMethod = "GET"
@@ -2676,6 +2733,20 @@ private fun AttendancePanel(apiUrl: String, token: String, branchText: String, r
 
 @Composable
 private fun PayrollPanel(apiUrl: String, token: String, branchText: String) {
+    val context = LocalContext.current
+    var pendingPayslipBytes by remember { mutableStateOf<ByteArray?>(null) }
+    val savePayslip = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) {
+            try {
+                pendingPayslipBytes?.let { bytes ->
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    message = "فیش حقوقی به صورت PDF ذخیره شد."
+                }
+            } catch (e: Exception) { message = e.message ?: "ذخیره فیش حقوقی ناموفق بود." }
+        } else message = "ذخیره فیش حقوقی لغو شد."
+    }
     val scope = rememberCoroutineScope()
     val branch = branchText.normalizedDigits().toIntOrNull()
     var staff by remember { mutableStateOf(org.json.JSONArray()) }
@@ -2838,6 +2909,12 @@ private fun PayrollPanel(apiUrl: String, token: String, branchText: String) {
                         Text("اضافه‌کاری: " + row.optInt("overtime_minutes") + " دقیقه • تأخیر: " +
                             row.optInt("late_minutes") + " دقیقه")
                         Text(if (row.optString("status") == "paid") "پرداخت‌شده" else "در انتظار پرداخت")
+                        OutlinedButton(enabled = !busy, onClick = {
+                            try {
+                                pendingPayslipBytes = createPayrollPdf(row)
+                                savePayslip.launch("Mahdyar-Payslip-${row.optString("period")}-${row.optInt("id")}.pdf")
+                            } catch (e: Exception) { message = e.message ?: "ساخت PDF فیش ناموفق بود." }
+                        }, modifier = Modifier.fillMaxWidth()) { Text("ذخیره فیش حقوقی PDF") }
                         if (row.optString("status") != "paid") {
                             OutlinedButton(enabled = !busy, onClick = {
                                 scope.launch {
