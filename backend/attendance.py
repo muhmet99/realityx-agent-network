@@ -375,6 +375,10 @@ class PayrollCreateInput(BaseModel):
     note: str = Field(default="", max_length=500)
 
 
+class PayrollPaymentInput(BaseModel):
+    payment_method: Literal["cash", "card"]
+
+
 def _payroll_manager(user: User, branch_id: int, db: Session):
     require_branch(user, branch_id, db)
     if user.role not in {"owner", "accountant"}:
@@ -542,20 +546,46 @@ def list_payroll(branch_id: int = Query(ge=1, le=9), period: str | None = None,
 
 
 @router.post("/payroll/{payroll_id}/paid")
-def mark_payroll_paid(payroll_id: int, user: User = Depends(current_user),
-                      db: Session = Depends(get_db)):
+def mark_payroll_paid(payroll_id: int, data: PayrollPaymentInput,
+                      user: User = Depends(current_user), db: Session = Depends(get_db)):
     row = db.get(PayrollRecord, payroll_id)
     if row is None:
         raise HTTPException(status_code=404, detail="فیش حقوقی پیدا نشد.")
     _payroll_manager(user, row.branch_id, db)
     if row.status == "paid":
         raise HTTPException(status_code=409, detail="این فیش قبلاً پرداخت شده است.")
-    row.status = "paid"
-    row.paid_by = user.id
-    row.paid_at = datetime.now(timezone.utc)
-    db.add(AuditEvent(actor_user_id=user.id, action="payroll_paid", target_user_id=row.user_id))
-    db.commit()
-    return {"id": row.id, "status": row.status, "paid_at": row.paid_at.isoformat()}
+    if row.net_payable_toman <= 0:
+        raise HTTPException(status_code=422, detail="مبلغ خالص فیش باید بیشتر از صفر باشد.")
+    from business import Expense, current_cash_on_hand
+    from accounting import post_source_journal
+    if data.payment_method == "cash" and row.net_payable_toman > current_cash_on_hand(row.branch_id, db):
+        raise HTTPException(status_code=409, detail="موجودی نقدی صندوق برای پرداخت کامل حقوق کافی نیست.")
+    now = datetime.now(timezone.utc)
+    expense = Expense(branch_id=row.branch_id, created_by=user.id,
+        amount_toman=row.net_payable_toman, payment_method=data.payment_method,
+        category="حقوق و دستمزد",
+        description=f"پرداخت حقوق {employee.username if (employee := db.get(User, row.user_id)) else row.user_id} - {row.period}")
+    db.add(expense)
+    db.flush()
+    payment_account = "1000" if data.payment_method == "cash" else "1010"
+    try:
+        post_source_journal(db, branch_id=row.branch_id,
+            entry_date=now.astimezone(ZoneInfo("Asia/Tehran")).date(),
+            description=f"ثبت خودکار پرداخت حقوق فیش #{row.id}",
+            created_by=user.id, source_key=f"expense:{expense.id}",
+            lines=[("5200", "هزینه حقوق و دستمزد", row.net_payable_toman, 0),
+                   (payment_account, "پرداخت حقوق", 0, row.net_payable_toman)])
+        row.status = "paid"
+        row.paid_by = user.id
+        row.paid_at = now
+        db.add(AuditEvent(actor_user_id=user.id, action="payroll_paid", target_user_id=row.user_id))
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return {"id": row.id, "status": row.status, "paid_at": row.paid_at.isoformat(),
+            "expense_id": expense.id, "payment_method": data.payment_method,
+            "amount_toman": row.net_payable_toman}
 
 
 def _attendance_manager(user: User, branch_id: int, db: Session):
