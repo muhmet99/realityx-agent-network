@@ -1199,6 +1199,9 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
         if (qty == null || qty <= 0) { message = "تعداد معتبر وارد کنید."; return }
         val service = (0 until services.length()).mapNotNull { services.optJSONObject(it) }
             .firstOrNull { it.optInt("id") == selectedService }
+        if (role == "staff" && service == null) {
+            message = "برای ثبت سفارش، ابتدا مدیر باید تعرفه مصوب شعبه را تعریف کند."; return
+        }
         val line = if (service != null) {
             JSONObject().put("service_id", service.optInt("id")).put("quantity", qty)
         } else {
@@ -1280,12 +1283,15 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
                             " • " + item.optLong("price_toman") + " تومان / " + item.optString("unit"))
                     }
                 }
-            } else {
-                Text("هنوز تعرفه‌ای ثبت نشده؛ می‌توانید خدمت را دستی وارد کنید.")
+            } else if (role in setOf("owner", "branch_manager", "accountant")) {
+                Text("هنوز تعرفه‌ای ثبت نشده؛ مدیر می‌تواند خدمت را دستی وارد کند.")
                 OutlinedTextField(manualTitle, { manualTitle = it }, label = { Text("عنوان خدمت") },
                     modifier = Modifier.fillMaxWidth(), singleLine = true)
                 OutlinedTextField(manualPrice, { manualPrice = it.normalizedDigits() },
                     label = { Text("قیمت واحد (تومان)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            } else {
+                Text("هنوز تعرفه مصوبی برای این شعبه ثبت نشده است. برای تعریف تعرفه با مدیر تماس بگیرید.",
+                    color = MaterialTheme.colorScheme.error)
             }
             OutlinedTextField(quantity, { quantity = it.normalizedDigits().filter(Char::isDigit) },
                 label = { Text("تعداد") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
