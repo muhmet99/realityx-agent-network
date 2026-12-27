@@ -1231,6 +1231,9 @@ private fun OperationsScreen(
                 if (role in setOf("owner", "accountant")) {
                     FilterChip(selected = advancedModule == "payroll", onClick = { advancedModule = "payroll" }, label = { Text("حقوق و دستمزد") })
                 }
+                if (role in setOf("staff", "technician")) {
+                    FilterChip(selected = advancedModule == "my_payroll", onClick = { advancedModule = "my_payroll" }, label = { Text("فیش حقوقی من") })
+                }
             }
             when (advancedModule) {
                 "cash" -> if (role in setOf("owner", "branch_manager", "accountant")) CashSessionPanel(apiUrl, token, branchId)
@@ -1238,6 +1241,7 @@ private fun OperationsScreen(
                 "equipment" -> if (role in setOf("owner", "branch_manager", "technician")) EquipmentPanel(apiUrl, token, branchId, role)
                 "attendance" -> if (role in setOf("owner", "branch_manager", "staff", "technician", "accountant")) AttendancePanel(apiUrl, token, branchId, role)
                 "payroll" -> if (role in setOf("owner", "accountant")) PayrollPanel(apiUrl, token, branchId)
+                "my_payroll" -> if (role in setOf("staff", "technician")) MyPayrollPanel(apiUrl, token, branchId)
             }
         }
         if (role in setOf("owner", "branch_manager", "warehouse")) {
@@ -2952,6 +2956,72 @@ private fun PayrollPanel(apiUrl: String, token: String, branchText: String) {
             }
             Text(message, color = if (message.contains("موفق") || message.contains("ذخیره") || message.contains("ساخته شد"))
                 MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun MyPayrollPanel(apiUrl: String, token: String, branchText: String) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val branch = branchText.normalizedDigits().toIntOrNull()
+    var rows by remember { mutableStateOf(org.json.JSONArray()) }
+    var selectedPdf by remember { mutableStateOf<ByteArray?>(null) }
+    var message by remember { mutableStateOf("فیش‌های حقوقی شخصی شما در این بخش نمایش داده می‌شود.") }
+    var busy by remember { mutableStateOf(false) }
+    val savePdf = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) {
+            try {
+                selectedPdf?.let { bytes ->
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    message = "فیش حقوقی ذخیره شد."
+                }
+            } catch (e: Exception) { message = e.message ?: "ذخیره فیش ناموفق بود." }
+        } else message = "ذخیره فیش لغو شد."
+    }
+    fun refresh() {
+        if (branch == null) return
+        scope.launch {
+            busy = true
+            try {
+                rows = withContext(Dispatchers.IO) {
+                    apiRequest(apiUrl, "/v1/payroll/me?branch_id=$branch", accessToken = token)
+                        .optJSONArray("payroll") ?: org.json.JSONArray()
+                }
+                message = if (rows.length() == 0) "هنوز فیش حقوقی برای شما صادر نشده است." else "فیش‌های حقوقی شما دریافت شد."
+            } catch (e: Exception) { message = e.message ?: "دریافت فیش‌های حقوقی ناموفق بود." }
+            finally { busy = false }
+        }
+    }
+    LaunchedEffect(branchText, token) { refresh() }
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Text("فیش‌های حقوقی من", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text("فقط فیش‌های متعلق به حساب کاربری خودتان نمایش داده می‌شود.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text("دوره ${row.optString("period")}", fontWeight = FontWeight.Bold)
+                        Text("مبلغ خالص: ${row.optLong("net_payable_toman")} تومان")
+                        Text("وضعیت: " + if (row.optString("status") == "paid") "پرداخت‌شده" else "در انتظار پرداخت")
+                        Text("اضافه‌کاری: ${row.optInt("overtime_minutes")} دقیقه • تأخیر: ${row.optInt("late_minutes")} دقیقه")
+                        OutlinedButton(enabled = !busy, onClick = {
+                            try {
+                                selectedPdf = createPayrollPdf(row)
+                                savePdf.launch("Mahdyar-My-Payslip-${row.optString("period")}.pdf")
+                            } catch (e: Exception) { message = e.message ?: "ساخت PDF فیش ناموفق بود." }
+                        }, modifier = Modifier.fillMaxWidth()) { Text("ذخیره فیش PDF") }
+                    }
+                }
+            }
+            OutlinedButton(enabled = !busy, onClick = { refresh() }, modifier = Modifier.fillMaxWidth()) {
+                Text("به‌روزرسانی فیش‌ها")
+            }
+            Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
