@@ -1748,6 +1748,9 @@ private fun AttendancePanel(apiUrl: String, token: String, branchText: String, r
     var leaveStart by remember { mutableStateOf(LocalDate.now().toString()) }
     var leaveEnd by remember { mutableStateOf(LocalDate.now().toString()) }
     var leaveReason by remember { mutableStateOf("") }
+    var timesheetStart by remember { mutableStateOf(LocalDate.now().withDayOfMonth(1).toString()) }
+    var timesheetEnd by remember { mutableStateOf(LocalDate.now().toString()) }
+    var timesheet by remember { mutableStateOf(JSONObject()) }
     var message by remember { mutableStateOf("ثبت حضور و خروج با موقعیت مکانی شعبه انجام می‌شود.") }
     var busy by remember { mutableStateOf(false) }
 
@@ -1839,6 +1842,26 @@ private fun AttendancePanel(apiUrl: String, token: String, branchText: String, r
                 if (selectedStaffId.isBlank() && staffList.length() > 0)
                     selectedStaffId = staffList.optJSONObject(0)?.optString("id").orEmpty()
             } catch (e: Exception) { message = e.message ?: "دریافت برنامه کارکنان ناموفق بود." }
+        }
+    }
+    fun loadTimesheet() {
+        if (branch == null || role !in setOf("owner", "branch_manager", "accountant")) return
+        val valid = runCatching {
+            !LocalDate.parse(timesheetEnd).isBefore(LocalDate.parse(timesheetStart)) &&
+                java.time.temporal.ChronoUnit.DAYS.between(LocalDate.parse(timesheetStart), LocalDate.parse(timesheetEnd)) <= 31
+        }.getOrDefault(false)
+        if (!valid) { message = "بازه گزارش کارکرد باید معتبر و حداکثر ۳۱ روز باشد."; return }
+        scope.launch {
+            busy = true
+            try {
+                timesheet = withContext(Dispatchers.IO) {
+                    apiRequest(apiUrl, "/v1/attendance/timesheet?branch_id=" + branch +
+                        "&start_date=" + timesheetStart + "&end_date=" + timesheetEnd,
+                        accessToken = token)
+                }
+                message = "گزارش کارکرد دریافت شد."
+            } catch (e: Exception) { message = e.message ?: "دریافت گزارش کارکرد ناموفق بود." }
+            finally { busy = false }
         }
     }
     fun submitLeave() {
@@ -2013,6 +2036,34 @@ private fun AttendancePanel(apiUrl: String, token: String, branchText: String, r
                 }
                 OutlinedButton(enabled = !busy, onClick = { refreshWorkforce() },
                     modifier = Modifier.fillMaxWidth()) { Text("به‌روزرسانی شیفت و مرخصی") }
+                Divider()
+                Text("گزارش کارکرد، تأخیر و اضافه‌کاری", fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(timesheetStart, { timesheetStart = it.normalizedDigits() },
+                    label = { Text("از تاریخ (YYYY-MM-DD)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(timesheetEnd, { timesheetEnd = it.normalizedDigits() },
+                    label = { Text("تا تاریخ (YYYY-MM-DD)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                Button(enabled = !busy, onClick = { loadTimesheet() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("محاسبه کارکرد شعبه")
+                }
+                if (timesheet.length() > 0) {
+                    val totals = timesheet.optJSONObject("totals") ?: JSONObject()
+                    Text("کارکرد: ${totals.optInt("worked_minutes")} دقیقه • تأخیر: ${totals.optInt("late_minutes")} دقیقه • اضافه‌کاری: ${totals.optInt("overtime_minutes")} دقیقه")
+                    val rows = timesheet.optJSONArray("rows") ?: org.json.JSONArray()
+                    for (i in 0 until rows.length()) {
+                        val row = rows.optJSONObject(i) ?: continue
+                        Text(row.optString("username") + " • " + row.optString("date") +
+                            " • کارکرد " + row.optInt("worked_minutes") + " دقیقه" +
+                            " • تأخیر " + row.optInt("late_minutes") +
+                            " • اضافه‌کاری " + row.optInt("overtime_minutes") +
+                            " • " + when (row.optString("status")) {
+                                "approved_leave" -> "مرخصی تأییدشده"
+                                "absent" -> "غایب"
+                                "incomplete" -> "ورود/خروج ناقص"
+                                else -> "حاضر"
+                            })
+                        Divider()
+                    }
+                }
             }
             if (shiftList.length() > 0) {
                 Divider()
