@@ -1,14 +1,14 @@
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import DateTime, ForeignKey, Integer, String, select
+from sqlalchemy import DateTime, ForeignKey, Integer, String, select, func
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from auth import Base, User, current_user, get_db
 from accounting import post_source_journal
-from zoneinfo import ZoneInfo
 from business import InventoryItem, InventoryMovement, require_branch
 
 router = APIRouter(prefix="/v1", tags=["purchasing"])
@@ -37,6 +37,19 @@ class Purchase(Base):
     received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class SupplierPayment(Base):
+    __tablename__ = "supplier_payments"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    branch_id: Mapped[int] = mapped_column(ForeignKey("branches.id"), index=True)
+    supplier_id: Mapped[int] = mapped_column(ForeignKey("suppliers.id"), index=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    amount_toman: Mapped[int] = mapped_column(Integer)
+    payment_method: Mapped[str] = mapped_column(String(12))
+    memo: Mapped[str] = mapped_column(String(500), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+
 class PurchaseLine(Base):
     __tablename__ = "purchase_lines"
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
@@ -59,6 +72,14 @@ class PurchaseLineInput(BaseModel):
     unit: str = Field(default="عدد", min_length=1, max_length=24)
     quantity: int = Field(gt=0, le=1_000_000)
     unit_cost_toman: int = Field(ge=0, le=1_000_000_000)
+
+
+class SupplierPaymentInput(BaseModel):
+    branch_id: int = Field(ge=1, le=9)
+    amount_toman: int = Field(gt=0, le=1_000_000_000_000)
+    payment_method: str = Field(pattern="^(cash|card)$")
+    memo: str = Field(default="", max_length=500)
+
 
 
 class PurchaseInput(BaseModel):
@@ -95,6 +116,79 @@ def create_supplier(data: SupplierInput, user: User = Depends(current_user), db:
     db.commit()
     db.refresh(row)
     return {"id": row.id, "name": row.name, "phone": row.phone, "is_active": row.is_active}
+
+
+@router.get("/suppliers/{supplier_id}/balance")
+def supplier_balance(supplier_id: int, branch_id: int = Query(ge=1, le=9),
+                     user: User = Depends(current_user), db: Session = Depends(get_db)):
+    purchasing_access(user, branch_id, db)
+    supplier = db.get(Supplier, supplier_id)
+    if supplier is None:
+        raise HTTPException(status_code=404, detail="تأمین‌کننده پیدا نشد.")
+    purchases = int(db.scalar(select(func.coalesce(func.sum(Purchase.total_toman), 0)).where(
+        Purchase.branch_id == branch_id, Purchase.supplier_id == supplier_id,
+        Purchase.status == "received")) or 0)
+    payments = int(db.scalar(select(func.coalesce(func.sum(SupplierPayment.amount_toman), 0)).where(
+        SupplierPayment.branch_id == branch_id, SupplierPayment.supplier_id == supplier_id)) or 0)
+    return {"supplier_id": supplier_id, "supplier_name": supplier.name,
+            "branch_id": branch_id, "received_purchases_toman": purchases,
+            "payments_toman": payments, "balance_due_toman": purchases - payments}
+
+
+@router.post("/suppliers/{supplier_id}/payments", status_code=201)
+def pay_supplier(supplier_id: int, data: SupplierPaymentInput,
+                 user: User = Depends(current_user), db: Session = Depends(get_db)):
+    purchasing_access(user, data.branch_id, db)
+    if user.role not in {"owner", "branch_manager", "accountant"}:
+        raise HTTPException(status_code=403, detail="ثبت تسویه تأمین‌کننده برای نقش شما مجاز نیست.")
+    supplier = db.get(Supplier, supplier_id)
+    if supplier is None:
+        raise HTTPException(status_code=404, detail="تأمین‌کننده پیدا نشد.")
+    purchased = int(db.scalar(select(func.coalesce(func.sum(Purchase.total_toman), 0)).where(
+        Purchase.branch_id == data.branch_id, Purchase.supplier_id == supplier_id,
+        Purchase.status == "received")) or 0)
+    paid = int(db.scalar(select(func.coalesce(func.sum(SupplierPayment.amount_toman), 0)).where(
+        SupplierPayment.branch_id == data.branch_id, SupplierPayment.supplier_id == supplier_id)) or 0)
+    balance = purchased - paid
+    if data.amount_toman > balance:
+        raise HTTPException(status_code=409, detail="مبلغ پرداخت از بدهی ثبت‌شده به تأمین‌کننده بیشتر است.")
+    if balance <= 0:
+        raise HTTPException(status_code=409, detail="برای این تأمین‌کننده بدهی قابل پرداختی ثبت نشده است.")
+    row = SupplierPayment(branch_id=data.branch_id, supplier_id=supplier_id,
+                          created_by=user.id, amount_toman=data.amount_toman,
+                          payment_method=data.payment_method, memo=data.memo.strip())
+    db.add(row)
+    db.flush()
+    stamp = row.created_at
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    post_source_journal(db, branch_id=row.branch_id,
+        entry_date=stamp.astimezone(ZoneInfo("Asia/Tehran")).date(),
+        description=f"تسویه تأمین‌کننده {supplier.name} شماره {row.id}",
+        created_by=user.id, source_key=f"supplier-payment:{row.id}", lines=[
+            ("2000", "کاهش بدهی تأمین‌کننده", row.amount_toman, 0),
+            ("1000" if row.payment_method == "cash" else "1010",
+             "پرداخت به تأمین‌کننده", 0, row.amount_toman),
+        ])
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "supplier_id": supplier_id, "branch_id": row.branch_id,
+            "amount_toman": row.amount_toman, "payment_method": row.payment_method,
+            "remaining_balance_toman": balance - row.amount_toman,
+            "created_at": row.created_at.isoformat()}
+
+
+@router.get("/suppliers/{supplier_id}/payments")
+def supplier_payments(supplier_id: int, branch_id: int = Query(ge=1, le=9),
+                      limit: int = Query(default=50, ge=1, le=200),
+                      user: User = Depends(current_user), db: Session = Depends(get_db)):
+    purchasing_access(user, branch_id, db)
+    rows = db.scalars(select(SupplierPayment).where(
+        SupplierPayment.branch_id == branch_id, SupplierPayment.supplier_id == supplier_id
+    ).order_by(SupplierPayment.created_at.desc(), SupplierPayment.id.desc()).limit(limit)).all()
+    return {"payments": [{"id": x.id, "amount_toman": x.amount_toman,
+        "payment_method": x.payment_method, "memo": x.memo,
+        "created_at": x.created_at.isoformat()} for x in rows]}
 
 
 @router.post("/purchases", status_code=201)
