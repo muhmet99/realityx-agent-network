@@ -70,12 +70,12 @@ def test_financial_export_cash_reconciliation_repairs_and_attendance():
         }).status_code == 201
 
         closed = client.post(f"/v1/cash-sessions/{session_id}/close", headers=owner_headers,
-                             json={"counted_balance_toman": 615000})
+                             json={"counted_balance_toman": 865000})
         assert closed.status_code == 200
-        assert closed.json()["expected_balance_toman"] == 615000
+        assert closed.json()["expected_balance_toman"] == 865000
         assert closed.json()["discrepancy_toman"] == 0
         assert client.post(f"/v1/cash-sessions/{session_id}/close", headers=owner_headers,
-                           json={"counted_balance_toman": 615000}).status_code == 409
+                           json={"counted_balance_toman": 865000}).status_code == 409
 
         report_params = {"start_date": datetime.now(ZoneInfo('Asia/Tehran')).date().isoformat(),
                          "end_date": datetime.now(ZoneInfo('Asia/Tehran')).date().isoformat(), "branch_id": 1}
