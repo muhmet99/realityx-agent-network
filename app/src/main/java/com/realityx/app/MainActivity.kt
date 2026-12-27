@@ -11,6 +11,11 @@ import java.util.Locale
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.graphics.pdf.PdfDocument
+import android.text.Layout as AndroidTextLayout
+import android.text.StaticLayout
+import android.text.TextDirectionHeuristics
+import android.text.TextPaint
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -165,6 +170,85 @@ private object SecureTokenStore {
     fun clear(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .remove(IV_KEY).remove(DATA_KEY).apply()
+    }
+}
+
+private fun createFinancialReportPdf(report: JSONObject, startDate: String, endDate: String, branchFilter: String): ByteArray {
+    val lines = mutableListOf(
+        "مهدیار | گزارش مالی مدیریتی",
+        "بازه گزارش: $startDate تا $endDate",
+        if (branchFilter.isBlank()) "محدوده: تمام شعب مجاز" else "شعبه: $branchFilter",
+        "",
+        "خلاصه مالی",
+        "مجموع فروش: ${report.optLong("sales_toman")} تومان",
+        "مجموع هزینه: ${report.optLong("expenses_toman")} تومان",
+        "نتیجه خالص عملیاتی: ${report.optLong("net_result_toman")} تومان",
+        "",
+        "روش‌های پرداخت",
+        "فروش نقدی: ${report.optLong("cash_sales_toman")} تومان",
+        "فروش کارت‌خوان: ${report.optLong("card_sales_toman")} تومان",
+        "هزینه نقدی: ${report.optLong("cash_expenses_toman")} تومان",
+        "هزینه کارت: ${report.optLong("card_expenses_toman")} تومان",
+        "",
+        "گردش صندوق",
+        "واریز: ${report.optLong("deposits_toman")} تومان",
+        "برداشت: ${report.optLong("withdrawals_toman")} تومان",
+        "گردش خالص نقدی: ${report.optLong("cash_net_movement_toman")} تومان",
+        "",
+        "تفکیک شعب"
+    )
+    val branches = report.optJSONArray("branches")
+    if (branches != null) {
+        for (i in 0 until branches.length()) {
+            val row = branches.optJSONObject(i) ?: continue
+            lines += row.optString("branch_name")
+            lines += "فروش: ${row.optLong("sales_toman")} تومان | هزینه: ${row.optLong("expenses_toman")} تومان"
+            lines += "نتیجه: ${row.optLong("net_result_toman")} تومان"
+            lines += ""
+        }
+    }
+    lines += "این گزارش بر اساس اطلاعات ثبت‌شده در سامانه تهیه شده است."
+    val paint = TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 12f
+        color = android.graphics.Color.BLACK
+        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+    }
+    val pageWidth = 595
+    val pageHeight = 842
+    val margin = 42
+    val contentWidth = pageWidth - margin * 2
+    val layout = StaticLayout.Builder.obtain(lines.joinToString("\\n"), 0,
+        lines.joinToString("\\n").length, paint, contentWidth)
+        .setAlignment(AndroidTextLayout.Alignment.ALIGN_OPPOSITE)
+        .setTextDirection(TextDirectionHeuristics.RTL)
+        .setLineSpacing(5f, 1.15f)
+        .build()
+    val contentHeight = pageHeight - margin * 2
+    val pageCount = maxOf(1, (layout.height + contentHeight - 1) / contentHeight)
+    val document = PdfDocument()
+    try {
+        for (pageIndex in 0 until pageCount) {
+            val page = document.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageIndex + 1).create())
+            page.canvas.drawColor(android.graphics.Color.WHITE)
+            page.canvas.save()
+            page.canvas.translate(margin.toFloat(), margin.toFloat() - pageIndex * contentHeight)
+            page.canvas.clipRect(0, pageIndex * contentHeight, contentWidth, (pageIndex + 1) * contentHeight)
+            layout.draw(page.canvas)
+            page.canvas.restore()
+            val footer = TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = 9f
+                color = android.graphics.Color.DKGRAY
+                textAlign = android.graphics.Paint.Align.CENTER
+            }
+            page.canvas.drawText("MAHDYAR  •  ${pageIndex + 1} / $pageCount",
+                pageWidth / 2f, pageHeight - 18f, footer)
+            document.finishPage(page)
+        }
+        val output = java.io.ByteArrayOutputStream()
+        document.writeTo(output)
+        return output.toByteArray()
+    } finally {
+        document.close()
     }
 }
 
@@ -2732,6 +2816,7 @@ private fun InventoryPanel(apiUrl: String, token: String, branches: List<BranchU
 private fun ReportsScreen(padding: PaddingValues, apiUrl: String, token: String) {
     val context = LocalContext.current
     var pendingExcelBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var pendingPdfBytes by remember { mutableStateOf<ByteArray?>(null) }
     var startDate by remember { mutableStateOf(LocalDate.now().withDayOfMonth(1).toString()) }
     var endDate by remember { mutableStateOf(LocalDate.now().toString()) }
     var branchFilter by remember { mutableStateOf("") }
@@ -2740,6 +2825,21 @@ private fun ReportsScreen(padding: PaddingValues, apiUrl: String, token: String)
     var exporting by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("بازه و شعبه را انتخاب و گزارش را دریافت کنید.") }
     val scope = rememberCoroutineScope()
+    val savePdf = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val bytes = pendingPdfBytes
+                if (bytes != null) {
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    message = "گزارش PDF ذخیره شد."
+                } else message = "محتوای PDF برای ذخیره موجود نیست."
+            } catch (e: Exception) {
+                message = e.message ?: "ذخیره PDF ناموفق بود."
+            }
+        } else message = "ذخیره PDF لغو شد."
+    }
     val saveExcel = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument(
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -2820,6 +2920,21 @@ private fun ReportsScreen(padding: PaddingValues, apiUrl: String, token: String)
                     }
                 }, enabled = !loading && !exporting && validRange, modifier = Modifier.fillMaxWidth()) {
                     Text(if (exporting) "در حال ساخت فایل اکسل…" else "خروجی Excel برای چاپ")
+                }
+                OutlinedButton(onClick = {
+                    if (report.length() == 0) {
+                        message = "ابتدا گزارش را دریافت کنید."
+                    } else {
+                        try {
+                            pendingPdfBytes = createFinancialReportPdf(report, startDate, endDate, branchFilter)
+                            savePdf.launch("Mahdyar-Report-$startDate-$endDate.pdf")
+                            message = "فایل PDF آماده ذخیره است."
+                        } catch (e: Exception) {
+                            message = e.message ?: "ساخت PDF ناموفق بود."
+                        }
+                    }
+                }, enabled = !loading && !exporting && report.length() > 0, modifier = Modifier.fillMaxWidth()) {
+                    Text("ذخیره گزارش رسمی PDF")
                 }
                 Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (report.length() > 0) {
