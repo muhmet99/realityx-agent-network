@@ -20,7 +20,7 @@ This branch is an early scaffold, not a production-ready platform:
 - FastAPI provides the original simulation/session API and a new generic automation scenario-definition API.
 - Automation scenarios have a versioned JSON contract, immutable version history, dependency-graph validation, export and safe revalidated import.
 - High/critical-risk scenario definitions cannot disable human approval.
-- A durable run control plane records step state, approval decisions, idempotency keys and append-only audit events. A fail-closed worker lease API can atomically claim approved queued runs and renew bounded leases; it still does not execute workflow steps.
+- A durable run control plane records step state, approval decisions, idempotency keys and append-only audit events. A fail-closed worker lease API can atomically claim approved queued runs, renew bounded leases and record dependency-checked step status reports; it still does not execute workflow steps.
 - A persistent agent registry provides ten Persian role templates, configurable agent records, bounded budgets, validated tool allowlists and append-only change history. Registry mutations fail closed unless a server-side admin secret is configured.
 - Run lifecycle API tests cover approval/rejection, cancellation before execution, duplicate-request protection and audit immutability.
 - Unit and HTTP-level API tests cover dependency ordering, unknown dependencies, cycles, critical-risk approval policy, persistence/version history, and safe import/export.
@@ -35,7 +35,7 @@ See [docs/AGENT_REGISTRY.md](docs/AGENT_REGISTRY.md) for role templates, registr
 
 ## Run control plane
 
-See [docs/RUN_CONTROL.md](docs/RUN_CONTROL.md) for run lifecycle, approval gates, worker leases, endpoints and current safety limitations.
+See [docs/RUN_CONTROL.md](docs/RUN_CONTROL.md) for run lifecycle and [docs/WORKER_CONTRACT.md](docs/WORKER_CONTRACT.md) for worker lease and step-reporting contracts.
 
 ## Android hosting constraint
 
