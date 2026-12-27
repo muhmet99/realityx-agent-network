@@ -910,9 +910,26 @@ private fun OperationsScreen(
     var paymentMethod by remember { mutableStateOf("cash") }
     var busy by remember { mutableStateOf(false) }
     var resultMessage by remember { mutableStateOf("") }
+    var recentTransactions by remember { mutableStateOf(org.json.JSONArray()) }
+    var transactionsMessage by remember { mutableStateOf("برای نمایش گردش‌های اخیر شعبه، کمی صبر کنید.") }
     var inventoryMode by remember { mutableStateOf(false) }
     var advancedModule by remember { mutableStateOf(if (role == "warehouse") "purchase" else if (role == "technician") "equipment" else if (role == "staff") "attendance" else "cash") }
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(branchId, token, role) {
+        if (role in setOf("owner", "branch_manager", "accountant") && token.isNotBlank()) {
+            val branch = branchId.normalizedDigits().toIntOrNull()
+            if (branch != null && branch in 1..9) {
+                try {
+                    val response = withContext(Dispatchers.IO) {
+                        apiRequest(apiUrl, "/v1/transactions?branch_id=" + branch + "&limit=20", accessToken = token)
+                    }
+                    recentTransactions = response.optJSONArray("transactions") ?: org.json.JSONArray()
+                    transactionsMessage = "۲۰ گردش اخیر شعبه"
+                } catch (e: Exception) { transactionsMessage = e.message ?: "دریافت گردش‌ها ناموفق بود." }
+            }
+        }
+    }
 
     fun submit(path: String, payload: JSONObject) {
         if (apiUrl.isBlank() || token.isBlank()) {
@@ -1010,6 +1027,31 @@ private fun OperationsScreen(
                     }
                 }
                 if (resultMessage.isNotBlank()) Text(resultMessage, color = if (resultMessage.contains("موفقیت")) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error)
+            }
+        }
+        if (role in setOf("owner", "branch_manager", "accountant")) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("گردش‌های مالی اخیر", fontWeight = FontWeight.Bold)
+                    Text(transactionsMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (recentTransactions.length() == 0) Text("تراکنشی برای نمایش وجود ندارد.")
+                    for (i in 0 until recentTransactions.length()) {
+                        val item = recentTransactions.optJSONObject(i) ?: continue
+                        val type = when (item.optString("type")) {
+                            "sale" -> "فروش"
+                            "expense" -> "هزینه"
+                            "deposit" -> "واریز"
+                            "withdrawal" -> "برداشت"
+                            else -> item.optString("type")
+                        }
+                        Text(type + " • " + item.optLong("amount_toman").toString() + " تومان",
+                            fontWeight = FontWeight.SemiBold)
+                        Text(item.optString("description") + " • " +
+                            if (item.optString("payment_method") == "card") "کارت‌خوان" else if (item.optString("payment_method") == "cash") "نقدی" else "",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Divider()
+                    }
+                }
             }
         }
         Text("ثبت عملیات نیازمند ورود معتبر و مجوز همان شعبه در سرور است.",
