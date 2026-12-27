@@ -28,7 +28,6 @@ class JournalEntry(Base):
     entry_date: Mapped[date] = mapped_column(Date, index=True)
     description: Mapped[str] = mapped_column(String(500))
     reference: Mapped[str] = mapped_column(String(80), default="")
-    source_key: Mapped[str | None] = mapped_column(String(120), unique=True, nullable=True, index=True)
     created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
@@ -78,7 +77,7 @@ def post_source_journal(db: Session, *, branch_id: int, entry_date: date, descri
                         created_by: str, source_key: str,
                         lines: list[tuple[str, str, int, int]]) -> JournalEntry:
     """Post a balanced journal for a source transaction in the caller's transaction."""
-    existing = db.scalar(select(JournalEntry).where(JournalEntry.source_key == source_key))
+    existing = db.scalar(select(JournalEntry).where(JournalEntry.branch_id == branch_id, JournalEntry.reference == source_key))
     if existing is not None:
         return existing
     debit = sum(line[2] for line in lines)
@@ -91,8 +90,7 @@ def post_source_journal(db: Session, *, branch_id: int, entry_date: date, descri
     if codes - accounts:
         raise ValueError("Required ledger account is missing or disabled.")
     entry = JournalEntry(branch_id=branch_id, entry_date=entry_date,
-                         description=description[:500], reference=source_key[:80],
-                         source_key=source_key, created_by=created_by)
+                         description=description[:500], reference=source_key[:80], created_by=created_by)
     db.add(entry)
     db.flush()
     for code, memo, debit_amount, credit_amount in lines:
@@ -186,19 +184,27 @@ def trial_balance(branch_id: int = Query(ge=1, le=9), start_date: date | None = 
         raise HTTPException(status_code=400, detail="تاریخ پایان قبل از تاریخ شروع است.")
     if start_date and end_date and (end_date - start_date).days > 3660:
         raise HTTPException(status_code=400, detail="بازه گزارش بیش از حد مجاز است.")
-    query = (select(LedgerAccount.code, LedgerAccount.name, LedgerAccount.account_type,
-                    func.coalesce(func.sum(JournalLine.debit_toman), 0).label("debit"),
-                    func.coalesce(func.sum(JournalLine.credit_toman), 0).label("credit"))
-             .select_from(LedgerAccount)
-             .outerjoin(JournalLine, JournalLine.account_code == LedgerAccount.code)
-             .outerjoin(JournalEntry, JournalEntry.id == JournalLine.entry_id)
-             .where(LedgerAccount.enabled.is_(True)))
-    query = query.where((JournalEntry.id.is_(None)) | (JournalEntry.branch_id == branch_id))
+    journal_filters = [JournalEntry.branch_id == branch_id]
     if start_date:
-        query = query.where((JournalEntry.id.is_(None)) | (JournalEntry.entry_date >= start_date))
+        journal_filters.append(JournalEntry.entry_date >= start_date)
     if end_date:
-        query = query.where((JournalEntry.id.is_(None)) | (JournalEntry.entry_date <= end_date))
-    query = query.group_by(LedgerAccount.code, LedgerAccount.name, LedgerAccount.account_type).order_by(LedgerAccount.code)
+        journal_filters.append(JournalEntry.entry_date <= end_date)
+    totals = (select(
+        JournalLine.account_code.label("account_code"),
+        func.sum(JournalLine.debit_toman).label("debit"),
+        func.sum(JournalLine.credit_toman).label("credit"),
+    ).join(JournalEntry, JournalEntry.id == JournalLine.entry_id)
+      .where(*journal_filters)
+      .group_by(JournalLine.account_code)
+      .subquery())
+    query = (select(
+        LedgerAccount.code, LedgerAccount.name, LedgerAccount.account_type,
+        func.coalesce(totals.c.debit, 0).label("debit"),
+        func.coalesce(totals.c.credit, 0).label("credit"),
+    ).select_from(LedgerAccount)
+      .outerjoin(totals, totals.c.account_code == LedgerAccount.code)
+      .where(LedgerAccount.enabled.is_(True))
+      .order_by(LedgerAccount.code))
     rows = db.execute(query).all()
     accounts = [{"code": code, "name": name, "type": kind, "debit_toman": int(debit or 0),
                  "credit_toman": int(credit or 0), "balance_toman": int(debit or 0) - int(credit or 0)}
