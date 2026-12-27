@@ -275,6 +275,73 @@ private fun createFinancialReportPdf(report: JSONObject, startDate: String, endD
     }
 }
 
+private fun createReceiptPdf(receipt: JSONObject): ByteArray {
+    val order = receipt.optJSONObject("order") ?: JSONObject()
+    val lines = mutableListOf(
+        "مهدیار | رسید رسمی فروش",
+        "",
+        "شماره رسید: ${receipt.optString("receipt_number")}",
+        "شعبه: ${receipt.optString("branch_name")}",
+        "تاریخ صدور: ${receipt.optString("issued_at")}",
+        "وضعیت: ${receipt.optString("payment_status")}",
+        "",
+        "شرح خدمات"
+    )
+    val orderLines = order.optJSONArray("lines")
+    if (orderLines != null) {
+        for (i in 0 until orderLines.length()) {
+            val item = orderLines.optJSONObject(i) ?: continue
+            lines += item.optString("title") + " × " + item.optInt("quantity") +
+                " " + item.optString("unit", "خدمت")
+            lines += "مبلغ: ${item.optLong("line_total_toman")} تومان"
+        }
+    }
+    lines += ""
+    lines += "جمع کل: ${order.optLong("total_toman")} تومان"
+    lines += "روش پرداخت: " + when (order.optString("payment_method")) {
+        "cash" -> "نقدی"
+        "card" -> "کارت‌خوان"
+        else -> "ثبت نشده"
+    }
+    lines += ""
+    lines += "از اعتماد شما سپاسگزاریم."
+    val content = lines.joinToString("\n")
+    val paint = TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 14f
+        color = android.graphics.Color.BLACK
+        typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.NORMAL)
+    }
+    val width = 595
+    val height = 842
+    val margin = 44
+    val layout = StaticLayout.Builder.obtain(content, 0, content.length, paint, width - margin * 2)
+        .setAlignment(AndroidTextLayout.Alignment.ALIGN_OPPOSITE)
+        .setTextDirection(TextDirectionHeuristics.RTL)
+        .setLineSpacing(6f, 1.15f)
+        .build()
+    val document = PdfDocument()
+    try {
+        val page = document.startPage(PdfDocument.PageInfo.Builder(width, height, 1).create())
+        page.canvas.drawColor(android.graphics.Color.WHITE)
+        page.canvas.save()
+        page.canvas.translate(margin.toFloat(), margin.toFloat())
+        page.canvas.clipRect(0, 0, width - margin * 2, height - margin * 2)
+        layout.draw(page.canvas)
+        page.canvas.restore()
+        val footer = TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 10f
+            color = android.graphics.Color.DKGRAY
+            textAlign = android.graphics.Paint.Align.CENTER
+        }
+        page.canvas.drawText("MAHDYAR • ${receipt.optString("receipt_number")}",
+            width / 2f, height - 20f, footer)
+        document.finishPage(page)
+        val output = java.io.ByteArrayOutputStream()
+        document.writeTo(output)
+        return output.toByteArray()
+    } finally { document.close() }
+}
+
 private fun createPayrollPdf(row: JSONObject): ByteArray {
     val lines = listOf(
         "مهدیار | فیش حقوق و دستمزد",
@@ -1360,7 +1427,21 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
     var editingOrderId by remember { mutableStateOf(-1) }
     var receiptLabel by remember { mutableStateOf("") }
     var receiptText by remember { mutableStateOf("") }
+    var receiptData by remember { mutableStateOf(JSONObject()) }
+    var pendingReceiptPdf by remember { mutableStateOf<ByteArray?>(null) }
     var message by remember { mutableStateOf("فهرست تعرفه‌ها و سفارش‌ها را دریافت کنید.") }
+    val saveReceiptPdf = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) {
+            try {
+                pendingReceiptPdf?.let { bytes ->
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    message = "رسید رسمی PDF ذخیره شد."
+                }
+            } catch (e: Exception) { message = e.message ?: "ذخیره رسید PDF ناموفق بود." }
+        } else message = "ذخیره رسید لغو شد."
+    }
     var busy by remember { mutableStateOf(false) }
     val lines = remember { mutableStateListOf<JSONObject>() }
     val scope = rememberCoroutineScope()
@@ -1655,6 +1736,7 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
                                     apiRequest(apiUrl, "/v1/orders/" + id + "/receipt", accessToken = token)
                                 }
                                 val orderData = receipt.optJSONObject("order") ?: JSONObject()
+                                receiptData = receipt
                                 val receiptLines = orderData.optJSONArray("lines") ?: org.json.JSONArray()
                                 val receiptBuilder = StringBuilder()
                                 receiptBuilder.append("مهدیار • رسید فروش\n")
@@ -1679,6 +1761,12 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
             }
             if (receiptLabel.isNotBlank()) {
                 Text(receiptLabel, fontWeight = FontWeight.SemiBold)
+                OutlinedButton(enabled = !busy, onClick = {
+                    try {
+                        pendingReceiptPdf = createReceiptPdf(receiptData)
+                        saveReceiptPdf.launch("Mahdyar-Receipt-${receiptData.optString("receipt_number")}.pdf")
+                    } catch (e: Exception) { message = e.message ?: "ساخت رسید PDF ناموفق بود." }
+                }, modifier = Modifier.fillMaxWidth()) { Text("ذخیره رسید رسمی PDF") }
                 OutlinedButton(onClick = {
                     val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                         type = "text/plain"
