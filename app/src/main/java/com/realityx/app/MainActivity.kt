@@ -2923,7 +2923,7 @@ private fun LedgerPanel(apiUrl: String, token: String, branches: List<BranchUi>)
                     scope.launch {
                         try {
                             val data = withContext(Dispatchers.IO) {
-                                Pair(
+                                Triple(
                                     apiRequest(apiUrl, "/v1/accounting/trial-balance?branch_id=" + branch, accessToken = token),
                                     apiRequest(apiUrl, "/v1/accounting/journals?branch_id=" + branch + "&limit=30", accessToken = token),
                                     apiRequest(apiUrl, "/v1/accounting/accounts", accessToken = token)
