@@ -18,7 +18,7 @@ REALITYX is an independent, extensible automation platform hosted initially on t
 
 This branch is an early scaffold, not a production-ready platform:
 - FastAPI provides the original simulation/session API and a new generic automation scenario-definition API.
-- Automation scenarios have a versioned JSON contract, immutable version history, dependency-graph validation and export.
+- Automation scenarios have a versioned JSON contract, immutable version history, dependency-graph validation, export and safe revalidated import.
 - High/critical-risk scenario definitions cannot disable human approval.
 - Unit tests cover dependency ordering, unknown dependencies, cycles and critical-risk approval policy.
 - The API does not execute generic scenarios yet; n8n dispatch, prompt-to-plan generation, authentication and runtime integration remain future work.
