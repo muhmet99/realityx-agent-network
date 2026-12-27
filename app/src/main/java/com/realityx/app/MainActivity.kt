@@ -1494,6 +1494,10 @@ private fun PurchasingPanel(apiUrl: String, token: String, branchText: String) {
                 }, modifier = Modifier.fillMaxWidth()) { Text("محاسبه مانده بدهی") }
                 if (supplierBalance.optInt("supplier_id") == selectedSupplier.toIntOrNull()) {
                     MetricCard("مانده بدهی", supplierBalance.optLong("balance_due_toman").toString(), "تومان", Modifier.fillMaxWidth())
+                    if (supplierBalance.optLong("supplier_credit_toman") > 0) {
+                        MetricCard("اعتبار نزد تأمین‌کننده", supplierBalance.optLong("supplier_credit_toman").toString(),
+                            "تومان؛ ناشی از مرجوعی/بستانکاری", Modifier.fillMaxWidth())
+                    }
                 }
                 OutlinedButton(enabled = !busy, onClick = {
                     scope.launch {
