@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -120,7 +121,7 @@ def close_cash_session(session_id: int, data: CloseSessionInput,
         stamp = row.closed_at
         if stamp.tzinfo is None:
             stamp = stamp.replace(tzinfo=timezone.utc)
-        journal_date = stamp.astimezone(__import__("zoneinfo").ZoneInfo("Asia/Tehran")).date()
+        journal_date = stamp.astimezone(ZoneInfo("Asia/Tehran")).date()
         variance = abs(row.discrepancy_toman)
         if row.discrepancy_toman > 0:
             lines = [
