@@ -38,6 +38,17 @@ jobs:
         run: python -m compileall -q .
       - name: Build production container image
         run: docker build --pull -t mahdyar-api:ci .
+      - name: Verify clean database migration
+        working-directory: backend
+        env:
+          JWT_SECRET: ci-only-test-secret-not-for-production
+          APP_ENV: test
+          DATABASE_URL: sqlite:///./ci-migration.db
+        run: |
+          rm -f ci-migration.db
+          alembic upgrade head
+          python -c "import sqlite3; c=sqlite3.connect('ci-migration.db'); assert c.execute(\"select count(*) from sqlite_master where type='table'\").fetchone()[0] >= 20"
+          rm -f ci-migration.db
       - name: Import FastAPI application
         working-directory: backend
         env:
