@@ -1657,15 +1657,11 @@ private fun PurchasingPanel(apiUrl: String, token: String, branchText: String) {
                             val lines = org.json.JSONArray().put(JSONObject()
                                 .put("item_name", itemName.trim()).put("unit", unit.trim().ifBlank { "عدد" })
                                 .put("quantity", quantity.toInt()).put("unit_cost_toman", unitCost.toLong()))
-                            val purchaseResult = withContext(Dispatchers.IO) {
+                            withContext(Dispatchers.IO) {
                                 apiRequest(apiUrl, "/v1/purchases", "POST", token,
                                     JSONObject().put("branch_id", branch).put("supplier_id", selectedSupplier.toInt())
-                                        .put("notes", notes.trim()).put("lines", lines))
-                            }
-                            withContext(Dispatchers.IO) {
-                                apiRequest(apiUrl, "/v1/purchases/" + purchaseResult.optInt("id") + "/due-date",
-                                    "PUT", token, JSONObject().put("due_date", purchaseDueDate)
-                                        .put("note", purchaseDueNote.trim()))
+                                        .put("notes", notes.trim()).put("due_date", purchaseDueDate)
+                                        .put("due_note", purchaseDueNote.trim()).put("lines", lines))
                             }
                             itemName = ""; quantity = "1"; unitCost = ""; notes = ""; purchaseDueNote = ""
                             message = "سفارش خرید و سررسید پرداخت ثبت شد؛ پس از تحویل، آن را وارد انبار کنید."; refresh()
