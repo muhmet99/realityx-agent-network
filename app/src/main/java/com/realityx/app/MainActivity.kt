@@ -3186,6 +3186,7 @@ private fun InventoryPanel(apiUrl: String, token: String, branches: List<BranchU
     var name by remember { mutableStateOf("") }
     var unit by remember { mutableStateOf("بسته") }
     var qty by remember { mutableStateOf("") }
+    var unitCost by remember { mutableStateOf("") }
     var kind by remember { mutableStateOf("in") }
     var items by remember { mutableStateOf(org.json.JSONArray()) }
     var lowStockAlerts by remember { mutableStateOf(org.json.JSONArray()) }
@@ -3303,6 +3304,7 @@ private fun InventoryPanel(apiUrl: String, token: String, branches: List<BranchU
                 OutlinedTextField(name, { name = it }, modifier = Modifier.fillMaxWidth(), label = { Text("نام کالا") })
                 OutlinedTextField(unit, { unit = it }, modifier = Modifier.fillMaxWidth(), label = { Text("واحد") })
                 OutlinedTextField(qty, { qty = it.normalizedDigits().filter(Char::isDigit) }, modifier = Modifier.fillMaxWidth(), label = { Text("تعداد") })
+                if (kind == "in") OutlinedTextField(unitCost, { unitCost = it.normalizedDigits().filter(Char::isDigit) }, modifier = Modifier.fillMaxWidth(), label = { Text("بهای هر واحد ورودی به تومان (اختیاری)") })
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = kind == "in", onClick = { kind = "in" }, label = { Text("ورود") })
                     FilterChip(selected = kind == "out", onClick = { kind = "out" }, label = { Text("خروج") })
@@ -3317,9 +3319,10 @@ private fun InventoryPanel(apiUrl: String, token: String, branches: List<BranchU
                                     apiRequest(apiUrl, "/v1/inventory/adjustments", "POST", token,
                                         JSONObject().put("branch_id", id).put("item_name", name.trim())
                                             .put("unit", unit.trim()).put("movement_type", kind)
-                                            .put("quantity", qty.toInt()).put("description", "ثبت از اپ مهدیار"))
+                                            .put("quantity", qty.toInt()).put("description", "ثبت از اپ مهدیار")
+                                            .put("unit_cost_toman", unitCost.toLongOrNull() ?: JSONObject.NULL))
                                 }
-                                name = ""; qty = ""; message = "گردش انبار ثبت شد."; refresh()
+                                name = ""; qty = ""; unitCost = ""; message = "گردش انبار ثبت شد."; refresh()
                             } catch (e: Exception) { message = e.message ?: "ثبت ناموفق بود." }
                             finally { busy = false }
                         }
