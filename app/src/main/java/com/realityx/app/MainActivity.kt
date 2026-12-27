@@ -1418,9 +1418,10 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
                     }, modifier = Modifier.fillMaxWidth()) { Text("ویرایش پیش‌نویس") }
                 }
                 if (order.optString("status") in setOf("draft", "confirmed")) {
-                    if (role in setOf("owner", "branch_manager", "accountant")) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (order.optString("status") == "draft") {
+                    if (role in setOf("owner", "branch_manager", "accountant", "staff")) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (order.optString("status") == "draft" &&
+                                role in setOf("owner", "branch_manager", "accountant")) {
                                 OutlinedButton(enabled = !busy, onClick = { changeOrder(id, "confirmed") },
                                     modifier = Modifier.weight(1f)) { Text("تأیید") }
                             }
