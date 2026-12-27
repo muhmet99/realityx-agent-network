@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import Date, DateTime, ForeignKey, Integer, String, UniqueConstraint, select, func
 from sqlalchemy.orm import Mapped, Session, mapped_column
+from sqlalchemy.exc import IntegrityError
 
 from auth import AuditEvent, Base, Branch, User, current_user, get_db
 
@@ -284,7 +285,7 @@ def reverse_journal(journal_id: int, data: JournalReversalInput,
     db.add(AuditEvent(actor_user_id=user.id, action="journal_reversed"))
     try:
         db.commit()
-    except Exception:
+    except IntegrityError:
         db.rollback()
         raise HTTPException(status_code=409, detail="برگشت این سند هم‌زمان توسط کاربر دیگری ثبت شده است.")
     return {
