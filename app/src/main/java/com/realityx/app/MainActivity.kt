@@ -2490,7 +2490,7 @@ private fun EquipmentPanel(apiUrl: String, token: String, branchText: String, ro
                         FilterChip(selected = repairStatus == "cancelled", onClick = { repairStatus = "cancelled" }, label = { Text("لغو") })
                     }
                     OutlinedTextField(repairCost, { repairCost = it.normalizedDigits().filter(Char::isDigit) },
-                        label = { Text("هزینه تعمیر (تومان)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                        label = { Text("هزینه خدمات و دستمزد (بدون قطعات، تومان)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     Text("روش پرداخت هزینه تعمیر")
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilterChip(selected = repairPaymentMethod == "cash", onClick = { repairPaymentMethod = "cash" }, label = { Text("نقدی") })
