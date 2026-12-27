@@ -1766,7 +1766,7 @@ private fun AttendancePanel(apiUrl: String, token: String, branchText: String, r
                     val leave = leaveList.optJSONObject(i) ?: continue
                     Text("کارمند: " + leave.optString("user_id") + " • " +
                         leave.optString("start_date") + " تا " + leave.optString("end_date") +
-                        "\\nعلت: " + leave.optString("reason"))
+                        "\nعلت: " + leave.optString("reason"))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(enabled = !busy, onClick = { reviewLeave(leave.optInt("id"), "approved") },
                             modifier = Modifier.weight(1f)) { Text("تأیید") }
