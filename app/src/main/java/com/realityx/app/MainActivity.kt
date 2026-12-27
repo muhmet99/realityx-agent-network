@@ -901,8 +901,10 @@ private fun MahdyarApp(context: Context) {
                         },
                         actions = {
                             Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant) {
-                                Text(if (checking) "…" else "●", modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    color = if (serverStatus.contains("برقرار")) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary)
+                                val offline = serverStatus.contains("اتصال برقرار نیست") || serverStatus.contains("اتصال ناموفق") || serverStatus.contains("در دسترس نیست")
+                                Text(if (checking) "…" else if (offline) "آفلاین" else "●",
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    color = if (!offline && serverStatus.contains("برقرار")) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary)
                             }
                             Spacer(Modifier.width(6.dp))
                             TextButton(onClick = { urlDraft = apiUrl; settingsOpen = true }) {
