@@ -48,10 +48,12 @@ The target is a prompt-driven general-purpose automation platform hosted initial
 - [ ] Add health/readiness endpoints and structured logging.
 - [x] Add API lifecycle tests for run creation, approval/rejection, idempotency, cancellation and audit immutability.
 - [x] Verify agent registry API, admin-token guard, tool allowlist and append-only audit tests in CI (27 tests passed).
-- [ ] Add failure/concurrency integration coverage.
+- [x] Add authenticated worker claim/lease/heartbeat control plane with atomic SQLite claims and lease-token hashing.
+- [ ] Add failure/concurrency integration coverage and explicit lease recovery workflow.
 
 ## Phase 4 — n8n orchestration foundation
 - [ ] Verify pinned n8n 2.x runtime on ARM64.
+- [x] Define fail-closed authenticated worker claim and lease-heartbeat contract.
 - [ ] Add authenticated internal webhook contracts.
 - [ ] Build generic request-intake and plan-validation workflows.
 - [ ] Build reusable dispatch, step execution, approval and report workflows.
