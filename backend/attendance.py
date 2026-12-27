@@ -556,8 +556,10 @@ def mark_payroll_paid(payroll_id: int, data: PayrollPaymentInput,
         raise HTTPException(status_code=409, detail="این فیش قبلاً پرداخت شده است.")
     if row.net_payable_toman <= 0:
         raise HTTPException(status_code=422, detail="مبلغ خالص فیش باید بیشتر از صفر باشد.")
-    from business import Expense, current_cash_on_hand
+    from business import Expense, current_cash_on_hand, require_open_cash_session
     from accounting import post_source_journal
+    if data.payment_method == "cash":
+        require_open_cash_session(row.branch_id, db)
     if data.payment_method == "cash" and row.net_payable_toman > current_cash_on_hand(row.branch_id, db):
         raise HTTPException(status_code=409, detail="موجودی نقدی صندوق برای پرداخت کامل حقوق کافی نیست.")
     now = datetime.now(timezone.utc)
