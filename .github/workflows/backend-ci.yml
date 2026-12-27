@@ -1,0 +1,88 @@
+name: Backend security baseline
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "Dockerfile"
+      - "docker-compose.yml"
+      - ".github/workflows/backend-ci.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "Dockerfile"
+      - "docker-compose.yml"
+      - ".github/workflows/backend-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install dependencies
+        working-directory: backend
+        run: pip install -r requirements.txt
+      - name: Compile Python modules
+        working-directory: backend
+        run: python -m compileall -q .
+      - name: Build production container image
+        run: docker build --pull -t mahdyar-api:ci .
+      - name: Verify clean database migration
+        working-directory: backend
+        env:
+          JWT_SECRET: ci-only-test-secret-not-for-production
+          APP_ENV: test
+          DATABASE_URL: sqlite:///./ci-migration.db
+        run: |
+          rm -f ci-migration.db
+          alembic upgrade head
+          python -c "import sqlite3; c=sqlite3.connect('ci-migration.db'); assert c.execute(\"select count(*) from sqlite_master where type='table'\").fetchone()[0] >= 20"
+          rm -f ci-migration.db
+      - name: Import FastAPI application
+        working-directory: backend
+        env:
+          JWT_SECRET: ci-only-test-secret-not-for-production
+          APP_ENV: test
+          DATABASE_URL: sqlite:///./ci-test.db
+        run: python -c "from main import app; assert any(route.path == '/health' for route in app.routes)"
+      - name: Run authentication integration tests
+        working-directory: backend
+        env:
+          JWT_SECRET: ci-only-test-secret-not-for-production
+          APP_ENV: test
+          DATABASE_URL: sqlite:///./ci-test.db
+          OWNER_USERNAME: ci-owner
+          OWNER_PASSWORD: CI-owner-initial-password-123!
+          RATE_LIMIT_PER_MINUTE: 300
+        run: |
+          rm -f ci-test.db
+          pytest -q test_auth.py
+          rm -f ci-test.db
+          pytest -q test_accounting.py
+          rm -f ci-test.db
+          pytest -q test_inventory.py
+          rm -f ci-test.db
+          pytest -q test_purchasing.py
+          rm -f ci-test.db
+          pytest -q test_equipment.py
+          rm -f ci-test.db
+          pytest -q test_cash_sessions.py
+          rm -f ci-test.db
+          pytest -q test_communications.py
+          rm -f ci-test.db
+          pytest -q test_voice_gateway.py
+          rm -f ci-test.db
+          pytest -q test_attendance.py
+          rm -f ci-test.db
+          pytest -q test_extended_workflows.py

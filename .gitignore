@@ -1,0 +1,16 @@
+*.iml
+.gradle/
+.idea/
+local.properties
+.DS_Store
+build/
+**/build/
+.env
+.env.termux
+.venv/
+.venv-termux/
+__pycache__/
+*.pyc
+*.db
+*.db-shm
+*.db-wal
