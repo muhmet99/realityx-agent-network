@@ -43,6 +43,19 @@ class JournalLine(Base):
     credit_toman: Mapped[int] = mapped_column(Integer, default=0)
 
 
+class JournalReversalLink(Base):
+    __tablename__ = "journal_reversal_links"
+    __table_args__ = (
+        UniqueConstraint("original_journal_id", name="uq_journal_reversal_original"),
+        UniqueConstraint("reversal_journal_id", name="uq_journal_reversal_entry"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    original_journal_id: Mapped[int] = mapped_column(ForeignKey("journal_entries.id"), nullable=False)
+    reversal_journal_id: Mapped[int] = mapped_column(ForeignKey("journal_entries.id"), nullable=False)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
 class BankReconciliation(Base):
     __tablename__ = "bank_reconciliations"
     __table_args__ = (UniqueConstraint("branch_id", "terminal_code", "start_date", "end_date",
@@ -236,11 +249,13 @@ def reverse_journal(journal_id: int, data: JournalReversalInput,
     if original.reference.startswith("REV-"):
         raise HTTPException(status_code=409, detail="سند برگشت را نمی‌توان دوباره برگشت زد.")
     reversal_reference = f"REV-{original.id}"
+    existing_link = db.scalar(select(JournalReversalLink.id).where(
+        JournalReversalLink.original_journal_id == original.id))
     existing = db.scalar(select(JournalEntry).where(
         JournalEntry.branch_id == original.branch_id,
         JournalEntry.reference == reversal_reference,
     ))
-    if existing is not None:
+    if existing is not None or existing_link is not None:
         raise HTTPException(status_code=409, detail="این سند قبلاً برگشت داده شده است.")
     original_lines = db.scalars(select(JournalLine).where(
         JournalLine.entry_id == original.id).order_by(JournalLine.id)).all()
@@ -264,8 +279,14 @@ def reverse_journal(journal_id: int, data: JournalReversalInput,
             debit_toman=line.credit_toman,
             credit_toman=line.debit_toman,
         ))
+    db.add(JournalReversalLink(original_journal_id=original.id,
+        reversal_journal_id=reversal.id, created_by=user.id))
     db.add(AuditEvent(actor_user_id=user.id, action="journal_reversed"))
-    db.commit()
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="برگشت این سند هم‌زمان توسط کاربر دیگری ثبت شده است.")
     return {
         "id": reversal.id,
         "original_journal_id": original.id,
