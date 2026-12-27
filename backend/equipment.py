@@ -54,7 +54,7 @@ class RepairInput(BaseModel):
 
 class RepairUpdate(BaseModel):
     status: Literal["open", "in_progress", "completed", "cancelled"]
-    cost_toman: int = Field(default=0, ge=0, le=1_000_000_000_000)
+    cost_toman: int | None = Field(default=None, ge=0, le=1_000_000_000_000)
     technician_notes: str = Field(default="", max_length=1000)
     payment_method: Literal["cash", "card", "credit"] = "credit"
 
@@ -135,7 +135,7 @@ def update_repair(repair_id: int, data: RepairUpdate,
     row.status = data.status
     # Technicians may update repair progress and notes, but cannot alter the
     # financial cost. Only owner, branch manager, and accountant can set it.
-    if user.role in {"owner", "branch_manager", "accountant"}:
+    if user.role in {"owner", "branch_manager", "accountant"} and data.cost_toman is not None:
         row.cost_toman = data.cost_toman
     row.technician_notes = data.technician_notes.strip()
     if data.status == "completed":
