@@ -2089,7 +2089,7 @@ private fun AttendancePanel(apiUrl: String, token: String, branchText: String, r
         if (branch == null || role !in setOf("owner", "branch_manager", "accountant")) return
         val valid = runCatching {
             !LocalDate.parse(timesheetEnd).isBefore(LocalDate.parse(timesheetStart)) &&
-                java.time.temporal.ChronoUnit.DAYS.between(LocalDate.parse(timesheetStart), LocalDate.parse(timesheetEnd)) <= 31
+                java.time.temporal.ChronoUnit.DAYS.between(LocalDate.parse(timesheetStart), LocalDate.parse(timesheetEnd)) <= 30
         }.getOrDefault(false)
         if (!valid) { message = "بازه گزارش کارکرد باید معتبر و حداکثر ۳۱ روز باشد."; return }
         scope.launch {
