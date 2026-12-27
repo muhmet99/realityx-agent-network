@@ -2877,7 +2877,7 @@ private fun AccountScreen(padding: PaddingValues, status: String, apiUrl: String
             }
         }
         if (role in setOf("owner", "branch_manager", "accountant")) {
-            LedgerPanel(apiUrl, token, branches)
+            LedgerPanel(apiUrl, token, branches, role)
         }
         if (role == "owner") {
             Button(
@@ -2898,7 +2898,7 @@ private fun AccountScreen(padding: PaddingValues, status: String, apiUrl: String
 
 
 @Composable
-private fun LedgerPanel(apiUrl: String, token: String, branches: List<BranchUi>) {
+private fun LedgerPanel(apiUrl: String, token: String, branches: List<BranchUi>, role: String) {
     val scope = rememberCoroutineScope()
     var branchId by remember(branches) { mutableStateOf(branches.firstOrNull()?.number?.toString().orEmpty()) }
     var balance by remember { mutableStateOf(JSONObject()) }
@@ -2912,6 +2912,10 @@ private fun LedgerPanel(apiUrl: String, token: String, branches: List<BranchUi>)
     var journalAmount by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("برای مشاهده تراز آزمایشی، شعبه را انتخاب کنید.") }
     var busy by remember { mutableStateOf(false) }
+    var closeStart by remember { mutableStateOf(LocalDate.now().withDayOfMonth(1).toString()) }
+    var closeEnd by remember { mutableStateOf(LocalDate.now().toString()) }
+    var closedPeriods by remember { mutableStateOf(org.json.JSONArray()) }
+    var closeNote by remember { mutableStateOf("") }
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("دفتر کل و تراز آزمایشی", fontWeight = FontWeight.Bold)
@@ -3018,6 +3022,63 @@ private fun LedgerPanel(apiUrl: String, token: String, branches: List<BranchUi>)
                     }
                     Divider()
                 }
+            }
+            Divider()
+            Text("بستن دوره مالی", fontWeight = FontWeight.Bold)
+            Text("پس از بستن، ثبت اسناد جدید در این بازه برای این شعبه مسدود می‌شود. این عملیات فقط برای مالک و حسابدار مجاز است.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OutlinedTextField(closeStart, { closeStart = it.normalizedDigits() },
+                label = { Text("شروع دوره (YYYY-MM-DD)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(closeEnd, { closeEnd = it.normalizedDigits() },
+                label = { Text("پایان دوره (YYYY-MM-DD)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(closeNote, { closeNote = it },
+                label = { Text("یادداشت بستن دوره") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            Button(enabled = !busy && role in setOf("owner", "accountant"), onClick = {
+                val branch = branchId.toIntOrNull()
+                val valid = runCatching {
+                    val start = LocalDate.parse(closeStart)
+                    val end = LocalDate.parse(closeEnd)
+                    !end.isBefore(start)
+                }.getOrDefault(false)
+                if (branch == null || branches.none { it.number == branch } || !valid) {
+                    message = "شعبه و بازه تاریخ معتبر وارد کنید."
+                } else {
+                    scope.launch {
+                        busy = true
+                        try {
+                            val result = withContext(Dispatchers.IO) {
+                                apiRequest(apiUrl, "/v1/accounting/period-closes", "POST", token,
+                                    JSONObject().put("branch_id", branch).put("start_date", closeStart)
+                                        .put("end_date", closeEnd).put("note", closeNote.trim()))
+                            }
+                            message = "دوره مالی بسته شد. جمع بدهکار و بستانکار: " +
+                                result.optLong("total_debit_toman") + " تومان."
+                            closeNote = ""
+                        } catch (e: Exception) { message = e.message ?: "بستن دوره مالی ناموفق بود." }
+                        finally { busy = false }
+                    }
+                }
+            }, modifier = Modifier.fillMaxWidth()) { Text("ثبت قطعی بستن دوره") }
+            Button(enabled = !busy && branchId.toIntOrNull() != null, onClick = {
+                val branch = branchId.toIntOrNull() ?: return@Button
+                scope.launch {
+                    busy = true
+                    try {
+                        val result = withContext(Dispatchers.IO) {
+                            apiRequest(apiUrl, "/v1/accounting/period-closes?branch_id=$branch", accessToken = token)
+                        }
+                        closedPeriods = result.optJSONArray("periods") ?: org.json.JSONArray()
+                        message = "سوابق دوره‌های بسته‌شده دریافت شد."
+                    } catch (e: Exception) { message = e.message ?: "دریافت سوابق ناموفق بود." }
+                    finally { busy = false }
+                }
+            }, modifier = Modifier.fillMaxWidth()) { Text("نمایش دوره‌های بسته‌شده") }
+            for (i in 0 until closedPeriods.length()) {
+                val period = closedPeriods.optJSONObject(i) ?: continue
+                Text(period.optString("start_date") + " تا " + period.optString("end_date"),
+                    fontWeight = FontWeight.Medium)
+                Text("ثبت‌کننده: " + period.optString("closed_by") + " • " + period.optString("note"),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
