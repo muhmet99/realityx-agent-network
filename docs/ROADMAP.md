@@ -47,7 +47,7 @@ The target is a prompt-driven general-purpose automation platform hosted initial
 - [ ] Add user/project authorization model before enabling remote access.
 - [ ] Add health/readiness endpoints and structured logging.
 - [x] Add API lifecycle tests for run creation, approval/rejection, idempotency, cancellation and audit immutability.
-- [x] Verify agent registry API, admin-token guard, tool allowlist and append-only audit tests in CI (26 tests passed).
+- [x] Verify agent registry API, admin-token guard, tool allowlist and append-only audit tests in CI (27 tests passed).
 - [ ] Add failure/concurrency integration coverage.
 
 ## Phase 4 — n8n orchestration foundation
