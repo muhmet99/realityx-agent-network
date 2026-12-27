@@ -1706,7 +1706,7 @@ private fun InventoryPanel(apiUrl: String, token: String, branches: List<BranchU
                         }
                     }
                     OutlinedTextField(transferQuantity, { transferQuantity = it.normalizedDigits().filter(Char::isDigit) }, label = { Text("تعداد انتقال") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                    Button(enabled = !busy && branch != null && targetBranch.toIntOrNull()?.let { it in 1..9 } == true && targetBranch.toIntOrNull() != branch && transferItem.isNotBlank() && (transferQuantity.toIntOrNull() ?: 0) > 0, onClick = {
+                    Button(enabled = !busy && branch != null && targetBranch.toIntOrNull()?.let { it in 1..9 } == true && targetBranch.toIntOrNull() != branch.normalizedDigits().toIntOrNull() && transferItem.isNotBlank() && (transferQuantity.toIntOrNull() ?: 0) > 0, onClick = {
                         val from = branch ?: return@Button
                         val to = targetBranch.toIntOrNull() ?: return@Button
                         val selected = (0 until items.length()).mapNotNull { items.optJSONObject(it) }.firstOrNull { it.optString("name") == transferItem } ?: return@Button
