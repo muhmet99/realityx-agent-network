@@ -1599,15 +1599,21 @@ private fun AttendancePanel(apiUrl: String, token: String, branchText: String, r
         } else submitEvent(kind)
     }
     fun refreshWorkforce() {
-        if (branch == null || role !in setOf("owner", "branch_manager")) return
+        if (branch == null) return
         scope.launch {
             try {
                 val pair = withContext(Dispatchers.IO) {
-                    val staff = apiRequest(apiUrl, "/v1/attendance/staff?branch_id=" + branch, accessToken = token)
-                        .optJSONArray("staff") ?: org.json.JSONArray()
-                    val leaves = apiRequest(apiUrl, "/v1/attendance/leaves?branch_id=" + branch + "&status=pending",
-                        accessToken = token).optJSONArray("leaves") ?: org.json.JSONArray()
-                    staff to leaves
+                    if (role in setOf("owner", "branch_manager")) {
+                        val staff = apiRequest(apiUrl, "/v1/attendance/staff?branch_id=" + branch, accessToken = token)
+                            .optJSONArray("staff") ?: org.json.JSONArray()
+                        val leaves = apiRequest(apiUrl, "/v1/attendance/leaves?branch_id=" + branch + "&status=pending",
+                            accessToken = token).optJSONArray("leaves") ?: org.json.JSONArray()
+                        staff to leaves
+                    } else {
+                        val leaves = apiRequest(apiUrl, "/v1/attendance/leaves?branch_id=" + branch,
+                            accessToken = token).optJSONArray("leaves") ?: org.json.JSONArray()
+                        org.json.JSONArray() to leaves
+                    }
                 }
                 staffList = pair.first
                 leaveList = pair.second
@@ -1735,6 +1741,18 @@ private fun AttendancePanel(apiUrl: String, token: String, branchText: String, r
                     label = { Text("علت درخواست") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
                 Button(enabled = !busy, onClick = { submitLeave() }, modifier = Modifier.fillMaxWidth()) {
                     Text("ارسال درخواست مرخصی")
+                }
+                if (role !in setOf("owner", "branch_manager") && leaveList.length() > 0) {
+                    Text("وضعیت درخواست‌های من", fontWeight = FontWeight.SemiBold)
+                    for (i in 0 until leaveList.length()) {
+                        val leave = leaveList.optJSONObject(i) ?: continue
+                        Text(leave.optString("start_date") + " تا " + leave.optString("end_date") +
+                            " • " + when (leave.optString("status")) {
+                                "approved" -> "تأیید شده"
+                                "rejected" -> "رد شده"
+                                else -> "در انتظار بررسی"
+                            })
+                    }
                 }
             }
             if (role in setOf("owner", "branch_manager")) {
