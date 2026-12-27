@@ -1331,7 +1331,7 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
                                 val payload = JSONObject().put("title", serviceTitle.trim())
                                     .put("unit", "خدمت").put("price_toman", price).put("is_active", true)
                                 if (editingServiceId > 0) {
-                                    apiRequest(apiUrl, "/v1/services/" + editingServiceId, "PATCH", token, payload)
+                                    apiRequest(apiUrl, "/v1/services/" + editingServiceId, "PUT", token, payload)
                                 } else {
                                     payload.put("branch_id", branch)
                                     apiRequest(apiUrl, "/v1/services", "POST", token, payload)
@@ -1352,7 +1352,7 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
                             busy = true
                             try {
                                 withContext(Dispatchers.IO) {
-                                    apiRequest(apiUrl, "/v1/services/" + editingServiceId, "PATCH", token,
+                                    apiRequest(apiUrl, "/v1/services/" + editingServiceId, "PUT", token,
                                         JSONObject().put("title", serviceTitle.trim())
                                             .put("unit", "خدمت").put("price_toman", servicePrice.normalizedDigits()
                                                 .filter(Char::isDigit).toLongOrNull() ?: 0L)
