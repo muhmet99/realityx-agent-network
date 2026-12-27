@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -8,6 +9,7 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from auth import Base, User, current_user, get_db
 from business import require_branch
+from accounting import post_source_journal
 
 router = APIRouter(prefix="/v1", tags=["equipment"])
 
@@ -54,6 +56,7 @@ class RepairUpdate(BaseModel):
     status: Literal["open", "in_progress", "completed", "cancelled"]
     cost_toman: int = Field(default=0, ge=0, le=1_000_000_000_000)
     technician_notes: str = Field(default="", max_length=1000)
+    payment_method: Literal["cash", "card", "credit"] = "credit"
 
 
 def equipment_access(user: User, branch_id: int, db: Session):
@@ -137,6 +140,15 @@ def update_repair(repair_id: int, data: RepairUpdate,
     row.technician_notes = data.technician_notes.strip()
     if data.status == "completed":
         row.completed_at = datetime.now(timezone.utc)
+        if row.cost_toman > 0:
+            payment_account = {"cash": "1000", "card": "1010", "credit": "2000"}[data.payment_method]
+            post_source_journal(db, branch_id=row.branch_id,
+                entry_date=row.completed_at.astimezone(ZoneInfo("Asia/Tehran")).date(),
+                description=f"ثبت هزینه تعمیر دستگاه - درخواست #{row.id}",
+                created_by=user.id, source_key=f"repair:{row.id}", lines=[
+                    ("5100", "هزینه تعمیرات دستگاه", row.cost_toman, 0),
+                    (payment_account, "پرداخت/بدهی تعمیرکار", 0, row.cost_toman),
+                ])
         device = db.get(Device, row.device_id)
         other_open = db.scalar(select(Repair.id).where(
             Repair.device_id == row.device_id, Repair.id != row.id,
