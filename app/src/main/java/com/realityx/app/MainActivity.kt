@@ -2420,7 +2420,7 @@ private fun EquipmentPanel(apiUrl: String, token: String, branchText: String, ro
                         Text(part.optString("item_name") + " • مصرف " + part.optInt("quantity") +
                             " " + part.optString("unit", "عدد") + " • برگشتی " +
                             part.optInt("returned_quantity") + " • مانده نزد تعمیرکار " +
-                            part.optInt("remaining_quantity") + " • " + part.optLong("total_cost_toman") + " تومان")
+                            part.optInt("remaining_quantity") + " • خالص هزینه " + part.optLong("net_cost_toman") + " تومان")
                         if (part.optInt("remaining_quantity") > 0) {
                             OutlinedTextField(partReturnQuantity,
                                 { partReturnQuantity = it.normalizedDigits().filter(Char::isDigit) },
