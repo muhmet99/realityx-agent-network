@@ -82,15 +82,31 @@ def open_cash_session(data: OpenSessionInput, user: User = Depends(current_user)
                       opening_balance_toman=data.opening_balance_toman)
     db.add(row)
     db.flush()
-    if previous is None and data.opening_balance_toman > 0:
-        stamp = row.opened_at or datetime.now(timezone.utc)
-        post_source_journal(db, branch_id=row.branch_id,
-            entry_date=stamp.astimezone(ZoneInfo("Asia/Tehran")).date(),
-            description=f"موجودی افتتاحیه صندوق شعبه #{row.branch_id}",
-            created_by=user.id, source_key=f"cash-session-open:{row.id}", lines=[
-                ("1000", "موجودی افتتاحیه صندوق", data.opening_balance_toman, 0),
-                ("3000", "سرمایه افتتاحیه صندوق", 0, data.opening_balance_toman),
-            ])
+    if previous is None:
+        prior_cash = current_cash_on_hand(data.branch_id, db)
+        opening_difference = data.opening_balance_toman - prior_cash
+        if opening_difference:
+            stamp = row.opened_at or datetime.now(timezone.utc)
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=timezone.utc)
+            if opening_difference > 0:
+                journal_lines = [
+                    ("1000", "تکمیل موجودی افتتاحیه صندوق", opening_difference, 0),
+                    ("3000", "سرمایه افتتاحیه صندوق", 0, opening_difference),
+                ]
+                memo = "افزایش موجودی افتتاحیه"
+            else:
+                shortage = abs(opening_difference)
+                journal_lines = [
+                    ("5300", "کسری نقدی هنگام افتتاح صندوق", shortage, 0),
+                    ("1000", "تعدیل موجودی افتتاحیه صندوق", 0, shortage),
+                ]
+                memo = "کسری افتتاحیه صندوق"
+            post_source_journal(db, branch_id=row.branch_id,
+                entry_date=stamp.astimezone(ZoneInfo("Asia/Tehran")).date(),
+                description=f"{memo} شعبه #{row.branch_id}",
+                created_by=user.id, source_key=f"cash-session-open:{row.id}",
+                lines=journal_lines)
     try:
         db.commit()
     except IntegrityError:
