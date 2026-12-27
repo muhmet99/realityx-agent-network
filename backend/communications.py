@@ -1,8 +1,11 @@
+import base64
+import binascii
 from datetime import datetime, timezone
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, select, func
+from sqlalchemy import DateTime, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint, select, func
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from auth import Base, Branch, User, current_user, get_db
@@ -22,6 +25,17 @@ class StaffMessage(Base):
     status: Mapped[str] = mapped_column(String(16), default="open")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     replied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+class StaffMessageAttachment(Base):
+    __tablename__ = "staff_message_attachments"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    message_id: Mapped[int] = mapped_column(ForeignKey("staff_messages.id", ondelete="CASCADE"), index=True)
+    filename: Mapped[str] = mapped_column(String(180))
+    mime_type: Mapped[str] = mapped_column(String(80))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    content: Mapped[bytes] = mapped_column(LargeBinary)
+    uploaded_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 class OwnerNotification(Base):
     __tablename__ = "owner_notifications"
@@ -76,6 +90,12 @@ class MessageInput(BaseModel):
     branch_id: int | None = Field(default=None, ge=1, le=9)
     subject: str = Field(min_length=2, max_length=180)
     body: str = Field(min_length=2, max_length=10000)
+
+
+class MessageAttachmentInput(BaseModel):
+    filename: str = Field(min_length=1, max_length=180)
+    mime_type: str = Field(min_length=3, max_length=80)
+    data_base64: str = Field(min_length=4, max_length=7_000_000)
 
 
 class ManagerContactInput(BaseModel):
@@ -168,6 +188,78 @@ def list_messages(limit: int = Query(default=50, ge=1, le=200),
                        "status": row.status, "created_at": row.created_at.isoformat(),
                        "replied_at": row.replied_at.isoformat() if row.replied_at else None})
     return {"messages": result}
+
+
+def _message_attachment_access(message: StaffMessage, user: User, db: Session):
+    if user.role == "owner":
+        return
+    require_branch(user, message.branch_id, db)
+    if message.sender_id != user.id:
+        raise HTTPException(status_code=403, detail="دسترسی به پیوست این پیام مجاز نیست.")
+
+
+@router.post("/internal/messages/{message_id}/attachments", status_code=201)
+def upload_message_attachment(message_id: int, data: MessageAttachmentInput,
+                              user: User = Depends(current_user), db: Session = Depends(get_db)):
+    message = db.get(StaffMessage, message_id)
+    if message is None:
+        raise HTTPException(status_code=404, detail="پیام پیدا نشد.")
+    _message_attachment_access(message, user, db)
+    allowed_types = {"application/pdf", "image/jpeg", "image/png", "text/plain"}
+    if data.mime_type.lower() not in allowed_types:
+        raise HTTPException(status_code=415, detail="فقط PDF، تصویر JPG/PNG و فایل متنی مجاز است.")
+    filename = data.filename.replace("\\\\", "/").split("/")[-1].strip()
+    if not filename or filename in {".", ".."}:
+        raise HTTPException(status_code=422, detail="نام فایل معتبر نیست.")
+    try:
+        content = base64.b64decode(data.data_base64, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=422, detail="محتوای فایل معتبر نیست.")
+    if not content or len(content) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="حجم فایل باید بین ۱ بایت تا ۵ مگابایت باشد.")
+    row = StaffMessageAttachment(message_id=message.id, filename=filename,
+        mime_type=data.mime_type.lower(), size_bytes=len(content),
+        content=content, uploaded_by=user.id)
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {"id": row.id, "message_id": row.message_id, "filename": row.filename,
+        "mime_type": row.mime_type, "size_bytes": row.size_bytes,
+        "created_at": row.created_at.isoformat()}
+
+
+@router.get("/internal/messages/{message_id}/attachments")
+def list_message_attachments(message_id: int, user: User = Depends(current_user),
+                             db: Session = Depends(get_db)):
+    message = db.get(StaffMessage, message_id)
+    if message is None:
+        raise HTTPException(status_code=404, detail="پیام پیدا نشد.")
+    _message_attachment_access(message, user, db)
+    rows = db.scalars(select(StaffMessageAttachment).where(
+        StaffMessageAttachment.message_id == message_id).order_by(
+        StaffMessageAttachment.created_at, StaffMessageAttachment.id)).all()
+    return {"attachments": [{"id": row.id, "filename": row.filename,
+        "mime_type": row.mime_type, "size_bytes": row.size_bytes,
+        "created_at": row.created_at.isoformat()} for row in rows]}
+
+
+@router.get("/internal/messages/{message_id}/attachments/{attachment_id}")
+def download_message_attachment(message_id: int, attachment_id: int,
+                                user: User = Depends(current_user), db: Session = Depends(get_db)):
+    message = db.get(StaffMessage, message_id)
+    if message is None:
+        raise HTTPException(status_code=404, detail="پیام پیدا نشد.")
+    _message_attachment_access(message, user, db)
+    row = db.scalar(select(StaffMessageAttachment).where(
+        StaffMessageAttachment.id == attachment_id,
+        StaffMessageAttachment.message_id == message_id))
+    if row is None:
+        raise HTTPException(status_code=404, detail="پیوست پیدا نشد.")
+    return Response(content=row.content, media_type=row.mime_type, headers={
+        "Content-Length": str(row.size_bytes),
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(row.filename)}",
+        "X-Content-Type-Options": "nosniff",
+    })
 
 
 @router.post("/internal/messages/{message_id}/reply")
