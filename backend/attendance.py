@@ -399,7 +399,7 @@ def request_leave(data: LeaveInput, user: User = Depends(current_user),
     if data.end_date < data.start_date:
         raise HTTPException(status_code=422, detail="تاریخ پایان مرخصی نمی‌تواند قبل از شروع باشد.")
     overlap = db.scalar(select(LeaveRequest.id).where(
-        LeaveRequest.user_id == user.id, LeaveRequest.branch_id == data.branch_id,
+        LeaveRequest.user_id == user.id,
         LeaveRequest.status.in_(["pending", "approved"]),
         LeaveRequest.start_date <= data.end_date,
         LeaveRequest.end_date >= data.start_date).limit(1))
