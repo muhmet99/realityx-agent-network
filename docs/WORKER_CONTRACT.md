@@ -35,3 +35,18 @@ Expired leases are deliberately not returned to the queue automatically. An inte
 - The worker lease does not authorize any tool by itself. A future executor must re-check agent allowlists, scenario approvals, budgets and action-level idempotency immediately before each side effect.
 - There is no step claim/reporting endpoint, n8n webhook dispatch, cancellation handshake or automatic recovery yet.
 - SQLite transactions provide single-database serialization for this single-device phase; this is not a distributed multi-host queue.
+
+
+## Step status reporting (metadata only)
+
+POST /v1/automation/runs/{run_id}/steps/{step_id}/report
+
+The authenticated request includes worker_id, lease_token and status. Status
+transitions are pending → running → succeeded or failed. The API checks that
+the lease is still valid, verifies that dependencies have succeeded before a
+step starts, and limits each JSON output object to 32 KiB. Repeated start or
+same terminal reports are idempotent. A failed step marks the run failed and
+blocks remaining pending steps; automatic retries are not enabled.
+
+This endpoint records worker-reported state only. It does not execute a step,
+verify the truth of a worker's output, or grant permission to invoke a tool.
