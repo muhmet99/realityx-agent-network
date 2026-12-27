@@ -148,6 +148,10 @@ def test_financial_export_cash_reconciliation_repairs_and_attendance():
             "password": "Attendance-final-password-456!",
         })
         staff_headers = {"Authorization": f"Bearer {staff_login.json()['access_token']}"}
+        assert client.post("/v1/sales", headers=staff_headers, json={
+            "branch_id": 1, "amount_toman": 1, "payment_method": "cash",
+            "description": "staff direct-sale bypass must be denied",
+        }).status_code == 403
 
         tariff = client.post("/v1/services", headers=owner_headers, json={
             "branch_id": 1, "title": "چاپ سیاه و سفید", "unit": "برگ",
