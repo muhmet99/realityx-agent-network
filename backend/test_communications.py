@@ -109,3 +109,21 @@ def test_bulk_announcement_is_atomic_and_branch_scoped():
         assert staff_messages.status_code == 200
         assert staff_messages.json()["messages"][0]["branch_id"] == 1
         assert staff_messages.json()["messages"][0]["branch_name"]
+
+        # A retry with the same key must replay the original result, not create
+        # a second staff message or a second owner notification.
+        import uuid
+        key = str(uuid.uuid4())
+        retry_headers = {**staff_headers, "Idempotency-Key": key}
+        retry_payload = {"subject": "گزارش با کلید یکتا", "body": "ثبت فقط یک بار"}
+        first = client.post("/v1/internal/messages", headers=retry_headers, json=retry_payload)
+        second = client.post("/v1/internal/messages", headers=retry_headers, json=retry_payload)
+        assert first.status_code == second.status_code == 201
+        assert first.json() == second.json()
+        conflict = client.post("/v1/internal/messages", headers=retry_headers, json={
+            "subject": "متن متفاوت", "body": "استفاده مجدد از کلید ممنوع",
+        })
+        assert conflict.status_code == 409
+        refreshed = client.get("/v1/internal/messages", headers=staff_headers)
+        matching = [m for m in refreshed.json()["messages"] if m["subject"] == retry_payload["subject"]]
+        assert len(matching) == 1

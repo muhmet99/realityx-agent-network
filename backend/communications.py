@@ -1,17 +1,69 @@
 import base64
 import binascii
+import hashlib
+import json
+import uuid
 from datetime import datetime, timezone
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import DateTime, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint, select, func
 from sqlalchemy.orm import Mapped, Session, mapped_column
+from sqlalchemy.exc import IntegrityError
 
 from auth import Base, Branch, User, current_user, get_db
 from business import require_branch, permitted_branch_ids
 
 router = APIRouter(prefix="/v1", tags=["communications"])
+
+
+class IdempotencyRecord(Base):
+    """Durable request receipt committed atomically with the operation result."""
+    __tablename__ = "idempotency_records"
+    __table_args__ = (UniqueConstraint("user_id", "idempotency_key",
+                                       name="uq_idempotency_user_key"),)
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    idempotency_key: Mapped[str] = mapped_column(String(36), nullable=False)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    route: Mapped[str] = mapped_column(String(120), nullable=False)
+    response_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                  default=lambda: datetime.now(timezone.utc))
+
+
+def _idempotency_key(request: Request) -> str | None:
+    raw = request.headers.get("Idempotency-Key", "").strip()
+    if not raw:
+        return None
+    try:
+        return str(uuid.UUID(raw))
+    except (ValueError, AttributeError):
+        raise HTTPException(status_code=400, detail="کلید تکرارپذیری درخواست معتبر نیست.")
+
+
+def _message_request_hash(branch_id: int, subject: str, body: str) -> str:
+    canonical = json.dumps(
+        {"route": "/v1/internal/messages", "branch_id": branch_id,
+         "subject": subject, "body": body},
+        ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _replay_idempotent_message(db: Session, user: User, key: str,
+                               request_hash: str) -> dict | None:
+    record = db.scalar(select(IdempotencyRecord).where(
+        IdempotencyRecord.user_id == user.id,
+        IdempotencyRecord.idempotency_key == key,
+    ))
+    if record is None:
+        return None
+    if record.route != "/v1/internal/messages" or record.request_hash != request_hash:
+        raise HTTPException(status_code=409,
+                            detail="این کلید قبلاً برای محتوای دیگری استفاده شده است.")
+    return json.loads(record.response_json)
 
 
 class StaffMessage(Base):
@@ -147,7 +199,8 @@ def set_manager_contact(data: ManagerContactInput, user: User = Depends(current_
 
 
 @router.post("/internal/messages", status_code=201)
-def send_message(data: MessageInput, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def send_message(data: MessageInput, request: Request,
+                 user: User = Depends(current_user), db: Session = Depends(get_db)):
     assigned = [branch.id for branch in user.branches]
     branch_id = data.branch_id
     if branch_id is None:
@@ -155,8 +208,16 @@ def send_message(data: MessageInput, user: User = Depends(current_user), db: Ses
             raise HTTPException(status_code=422, detail="شعبه پیام را انتخاب کنید.")
         branch_id = assigned[0]
     require_branch(user, branch_id, db)
+    subject, body = data.subject.strip(), data.body.strip()
+    key = _idempotency_key(request)
+    request_hash = _message_request_hash(branch_id, subject, body)
+    if key:
+        replay = _replay_idempotent_message(db, user, key, request_hash)
+        if replay is not None:
+            return replay
+
     row = StaffMessage(sender_id=user.id, branch_id=branch_id,
-                       subject=data.subject.strip(), body=data.body.strip())
+                       subject=subject, body=body)
     db.add(row)
     db.flush()
     owners = db.scalars(select(User).where(User.role == "owner", User.is_active.is_(True))).all()
@@ -164,10 +225,26 @@ def send_message(data: MessageInput, user: User = Depends(current_user), db: Ses
         db.add(OwnerNotification(owner_id=owner.id, message_id=row.id, branch_id=row.branch_id,
                                  sender_id=user.id, title=f"پیام جدید از {user.username}",
                                  body=row.subject))
-    db.commit()
-    db.refresh(row)
-    return {"id": row.id, "status": row.status, "created_at": row.created_at.isoformat(),
-            "owner_notifications_created": len(owners)}
+    result = {"id": row.id, "status": row.status, "created_at": row.created_at.isoformat(),
+              "owner_notifications_created": len(owners)}
+    if key:
+        db.add(IdempotencyRecord(
+            user_id=user.id, idempotency_key=key, request_hash=request_hash,
+            route="/v1/internal/messages",
+            response_json=json.dumps(result, ensure_ascii=False, separators=(",", ":")),
+        ))
+    try:
+        # The message, owner notifications and replay receipt share one commit.
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if key:
+            replay = _replay_idempotent_message(db, user, key, request_hash)
+            if replay is not None:
+                return replay
+        raise HTTPException(status_code=409,
+                            detail="درخواست هم‌زمان ثبت شد؛ وضعیت را تازه‌سازی و دوباره بررسی کنید.")
+    return result
 
 
 @router.get("/internal/messages")
