@@ -60,7 +60,8 @@ def init_run_store() -> None:
                 error TEXT,
                 worker_id TEXT,
                 lease_token_hash TEXT,
-                lease_expires_at TEXT
+                lease_expires_at TEXT,
+                cancel_requested_at TEXT
             )
         """)
         db.execute("""
@@ -105,7 +106,7 @@ def init_run_store() -> None:
             )
         """)
         columns = {row["name"] for row in db.execute("PRAGMA table_info(automation_runs)")}
-        for name in ("worker_id", "lease_token_hash", "lease_expires_at"):
+        for name in ("worker_id", "lease_token_hash", "lease_expires_at", "cancel_requested_at"):
             if name not in columns:
                 db.execute(f"ALTER TABLE automation_runs ADD COLUMN {name} TEXT")
         db.execute("CREATE INDEX IF NOT EXISTS idx_automation_runs_created ON automation_runs(created_at DESC)")
