@@ -1516,10 +1516,35 @@ private fun PurchasingPanel(apiUrl: String, token: String, branchText: String) {
     var notes by remember { mutableStateOf("") }
     var purchaseDueDate by remember { mutableStateOf(LocalDate.now().plusDays(7).toString()) }
     var purchaseDueNote by remember { mutableStateOf("") }
+    var selectedPurchaseId by remember { mutableStateOf(-1) }
+    var purchaseDetail by remember { mutableStateOf(JSONObject()) }
+    var purchaseReturns by remember { mutableStateOf(org.json.JSONArray()) }
+    var selectedReturnLineId by remember { mutableStateOf(-1) }
+    var returnQuantity by remember { mutableStateOf("1") }
+    var returnReason by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("خریدها و تأمین‌کنندگان شعبه را مدیریت کنید.") }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val branch = branchText.normalizedDigits().toIntOrNull()
+    fun loadPurchaseReturnDetails(purchaseId: Int) {
+        scope.launch {
+            try {
+                val pair = withContext(Dispatchers.IO) {
+                    val detail = apiRequest(apiUrl, "/v1/purchases/" + purchaseId, accessToken = token)
+                    val returns = apiRequest(apiUrl, "/v1/purchases/" + purchaseId + "/returns",
+                        accessToken = token).optJSONArray("returns") ?: org.json.JSONArray()
+                    detail to returns
+                }
+                purchaseDetail = pair.first
+                purchaseReturns = pair.second
+                selectedPurchaseId = purchaseId
+                val lines = purchaseDetail.optJSONArray("lines") ?: org.json.JSONArray()
+                if (selectedReturnLineId < 0 && lines.length() > 0)
+                    selectedReturnLineId = lines.optJSONObject(0)?.optInt("id") ?: -1
+                message = "جزئیات خرید و مرجوعی دریافت شد."
+            } catch (e: Exception) { message = e.message ?: "دریافت جزئیات مرجوعی ناموفق بود." }
+        }
+    }
     fun refresh() {
         if (branch == null || branch !in 1..9) return
         scope.launch {
@@ -1679,6 +1704,12 @@ private fun PurchasingPanel(apiUrl: String, token: String, branchText: String) {
                             (if (purchase.optString("due_date").isNotBlank()) " • سررسید: " + purchase.optString("due_date") else ""),
                             style = MaterialTheme.typography.bodySmall)
                     }
+                    if (purchase.optString("status") == "received") {
+                        TextButton(enabled = !busy, onClick = {
+                            selectedReturnLineId = -1
+                            loadPurchaseReturnDetails(purchase.optInt("id"))
+                        }) { Text("جزئیات/مرجوعی") }
+                    }
                     if (purchase.optString("status") == "draft") {
                         TextButton(enabled = !busy, onClick = {
                             scope.launch {
@@ -1696,6 +1727,60 @@ private fun PurchasingPanel(apiUrl: String, token: String, branchText: String) {
                     }
                 }
                 Divider()
+            }
+
+            if (selectedPurchaseId > 0 && purchaseDetail.length() > 0) {
+                Divider()
+                Text("مرجوعی خرید شماره $selectedPurchaseId", fontWeight = FontWeight.Bold)
+                val purchaseLines = purchaseDetail.optJSONArray("lines") ?: org.json.JSONArray()
+                for (i in 0 until purchaseLines.length()) {
+                    val line = purchaseLines.optJSONObject(i) ?: continue
+                    val lineId = line.optInt("id")
+                    var alreadyReturned = 0
+                    for (r in 0 until purchaseReturns.length()) {
+                        val ret = purchaseReturns.optJSONObject(r) ?: continue
+                        val retLines = ret.optJSONArray("lines") ?: org.json.JSONArray()
+                        for (j in 0 until retLines.length()) {
+                            val retLine = retLines.optJSONObject(j) ?: continue
+                            if (retLine.optInt("purchase_line_id") == lineId)
+                                alreadyReturned += retLine.optInt("quantity")
+                        }
+                    }
+                    val remaining = line.optInt("quantity") - alreadyReturned
+                    OutlinedButton(enabled = remaining > 0 && !busy, onClick = {
+                        selectedReturnLineId = lineId
+                        returnQuantity = "1"
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Text((if (selectedReturnLineId == lineId) "✓ " else "") +
+                            line.optString("item_name") + " • خرید " + line.optInt("quantity") +
+                            " • مرجوع‌شده " + alreadyReturned + " • مانده " + remaining)
+                    }
+                }
+                OutlinedTextField(returnQuantity, { returnQuantity = it.normalizedDigits().filter(Char::isDigit) },
+                    label = { Text("تعداد مرجوعی ردیف انتخاب‌شده") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(returnReason, { returnReason = it },
+                    label = { Text("علت مرجوعی") }, modifier = Modifier.fillMaxWidth(), maxLines = 2)
+                Button(enabled = !busy && selectedReturnLineId > 0 && (returnQuantity.toIntOrNull() ?: 0) > 0,
+                    onClick = {
+                        scope.launch {
+                            busy = true
+                            try {
+                                val payload = JSONObject().put("reason", returnReason.trim())
+                                    .put("lines", org.json.JSONArray().put(JSONObject()
+                                        .put("purchase_line_id", selectedReturnLineId)
+                                        .put("quantity", returnQuantity.toInt())))
+                                withContext(Dispatchers.IO) {
+                                    apiRequest(apiUrl, "/v1/purchases/" + selectedPurchaseId + "/returns",
+                                        "POST", token, payload)
+                                }
+                                returnReason = ""; returnQuantity = "1"
+                                message = "مرجوعی ثبت شد؛ موجودی و بدهی تأمین‌کننده اصلاح شدند."
+                                loadPurchaseReturnDetails(selectedPurchaseId)
+                                refresh()
+                            } catch (e: Exception) { message = e.message ?: "ثبت مرجوعی ناموفق بود." }
+                            finally { busy = false }
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("ثبت مرجوعی انتخاب‌شده") }
             }
             OutlinedButton(onClick = { refresh() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                 Text("به‌روزرسانی خریدها")
