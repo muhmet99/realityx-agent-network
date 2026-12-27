@@ -1,4 +1,5 @@
 """API tests for durable run, approval and audit control-plane behavior."""
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,6 +18,8 @@ class RuntimeApiTests(unittest.TestCase):
         self.old_app_db = app_module.DB
         self.old_automation_db = automation.DB_PATH
         self.old_runtime_db = runtime.DB_PATH
+        self.old_worker_token = os.environ.get("REALITYX_WORKER_TOKEN")
+        os.environ.pop("REALITYX_WORKER_TOKEN", None)
         app_module.DB = self.db_path
         automation.DB_PATH = self.db_path
         runtime.DB_PATH = self.db_path
@@ -28,6 +31,10 @@ class RuntimeApiTests(unittest.TestCase):
         app_module.DB = self.old_app_db
         automation.DB_PATH = self.old_automation_db
         runtime.DB_PATH = self.old_runtime_db
+        if self.old_worker_token is None:
+            os.environ.pop("REALITYX_WORKER_TOKEN", None)
+        else:
+            os.environ["REALITYX_WORKER_TOKEN"] = self.old_worker_token
         self.temp_dir.cleanup()
 
     def create_validated(self, risk="low", approval="high_impact", kind="agent"):
@@ -147,6 +154,49 @@ class RuntimeApiTests(unittest.TestCase):
         cancelled = self.client.post(f"/v1/automation/runs/{created['id']}/cancel")
         self.assertEqual(cancelled.status_code, 200)
         self.assertEqual(cancelled.json()["status"], "cancelled")
+
+
+
+    def test_worker_claim_fails_closed_without_configured_token(self):
+        scenario_id = self.create_validated()
+        self.client.post("/v1/automation/runs", json={"scenario_id": scenario_id})
+        response = self.client.post("/v1/automation/runs/worker/claim", json={"worker_id": "worker-a"})
+        self.assertEqual(response.status_code, 503)
+
+    def test_worker_claim_rejects_invalid_token(self):
+        os.environ["REALITYX_WORKER_TOKEN"] = "server-secret-token"
+        response = self.client.post("/v1/automation/runs/worker/claim", json={"worker_id": "worker-a"}, headers={"X-Realityx-Worker-Token": "wrong"})
+        self.assertEqual(response.status_code, 403)
+
+    def test_worker_claim_leases_once_and_hides_hash(self):
+        os.environ["REALITYX_WORKER_TOKEN"] = "server-secret-token"
+        scenario_id = self.create_validated()
+        created = self.client.post("/v1/automation/runs", json={"scenario_id": scenario_id}).json()
+        headers = {"X-Realityx-Worker-Token": "server-secret-token"}
+        first = self.client.post("/v1/automation/runs/worker/claim", json={"worker_id": "worker-a"}, headers=headers)
+        self.assertEqual(first.status_code, 200, first.text)
+        body = first.json()
+        self.assertTrue(body["claimed"])
+        self.assertEqual(body["run"]["status"], "leased")
+        self.assertNotIn("lease_token_hash", body["run"])
+        self.assertTrue(body["lease_token"])
+        second = self.client.post("/v1/automation/runs/worker/claim", json={"worker_id": "worker-b"}, headers=headers)
+        self.assertFalse(second.json()["claimed"])
+        public = self.client.get(f"/v1/automation/runs/{created['id']}").json()
+        self.assertNotIn("lease_token_hash", public)
+
+    def test_worker_heartbeat_extends_lease_and_rejects_wrong_token(self):
+        os.environ["REALITYX_WORKER_TOKEN"] = "server-secret-token"
+        scenario_id = self.create_validated()
+        created = self.client.post("/v1/automation/runs", json={"scenario_id": scenario_id}).json()
+        headers = {"X-Realityx-Worker-Token": "server-secret-token"}
+        claim = self.client.post("/v1/automation/runs/worker/claim", json={"worker_id": "worker-a", "lease_seconds": 60}, headers=headers).json()
+        wrong = self.client.post(f"/v1/automation/runs/worker/{created['id']}/heartbeat", json={"worker_id": "worker-a", "lease_token": "x" * 40, "lease_seconds": 120}, headers=headers)
+        self.assertEqual(wrong.status_code, 403)
+        heartbeat = self.client.post(f"/v1/automation/runs/worker/{created['id']}/heartbeat", json={"worker_id": "worker-a", "lease_token": claim["lease_token"], "lease_seconds": 180}, headers=headers)
+        self.assertEqual(heartbeat.status_code, 200, heartbeat.text)
+        self.assertEqual(heartbeat.json()["status"], "leased")
+        self.assertNotEqual(heartbeat.json()["lease_expires_at"], claim["lease_expires_at"])
 
 
 if __name__ == "__main__":
