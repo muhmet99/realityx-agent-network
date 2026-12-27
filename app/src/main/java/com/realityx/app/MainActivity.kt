@@ -3043,6 +3043,8 @@ private fun InventoryPanel(apiUrl: String, token: String, branches: List<BranchU
     var transferItem by remember { mutableStateOf("") }
     var transferQuantity by remember { mutableStateOf("") }
     var transfers by remember { mutableStateOf(org.json.JSONArray()) }
+    var totalStockValue by remember { mutableStateOf(0L) }
+    var unvaluedItems by remember { mutableStateOf(0) }
     var message by remember { mutableStateOf("برای دریافت موجودی، دکمه را بزنید.") }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -3053,15 +3055,19 @@ private fun InventoryPanel(apiUrl: String, token: String, branches: List<BranchU
         scope.launch {
             try {
                 val data = withContext(Dispatchers.IO) {
-                    Triple(
+                    val core = Triple(
                         apiRequest(apiUrl, "/v1/inventory?branch_id=$id", accessToken = token).optJSONArray("items") ?: org.json.JSONArray(),
                         apiRequest(apiUrl, "/v1/inventory/transfers?branch_id=$id&limit=20", accessToken = token).optJSONArray("transfers") ?: org.json.JSONArray(),
                         apiRequest(apiUrl, "/v1/inventory/alerts?branch_id=$id", accessToken = token).optJSONArray("alerts") ?: org.json.JSONArray()
                     )
+                    val valuation = apiRequest(apiUrl, "/v1/inventory/valuation?branch_id=$id", accessToken = token)
+                    core to valuation
                 }
-                items = data.first
-                transfers = data.second
-                lowStockAlerts = data.third
+                items = data.first.first
+                transfers = data.first.second
+                lowStockAlerts = data.first.third
+                totalStockValue = data.second.optLong("total_stock_value_toman")
+                unvaluedItems = data.second.optInt("unvalued_items")
                 if (selectedStockId < 0 && items.length() > 0) selectedStockId = items.optJSONObject(0)?.optInt("id") ?: -1
                 if (transferItem.isBlank() && items.length() > 0) transferItem = items.optJSONObject(0)?.optString("name").orEmpty()
                 message = "موجودی و سوابق انتقال به‌روز شد."
@@ -3073,6 +3079,7 @@ private fun InventoryPanel(apiUrl: String, token: String, branches: List<BranchU
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("موجودی شعبه", fontWeight = FontWeight.Bold)
+                Text("ارزش دفتری موجودی: $totalStockValue تومان • اقلام بدون بهای ثبت‌شده: $unvaluedItems", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
                 OutlinedTextField(branch, { branch = it.normalizedDigits().filter(Char::isDigit) }, label = { Text("شماره شعبه") }, singleLine = true)
                 Button(onClick = { refresh() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("دریافت موجودی") }
                 Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -3083,7 +3090,7 @@ private fun InventoryPanel(apiUrl: String, token: String, branches: List<BranchU
                             selectedStockId = item.optInt("id")
                             countedQty = item.optString("quantity")
                             minimumQty = item.optString("minimum_quantity", "0")
-                        }, label = { Text("${item.optString("name")} : ${item.optInt("quantity")} ${item.optString("unit")}") })
+                        }, label = { Text("${item.optString("name")} : ${item.optInt("quantity")} ${item.optString("unit")} • واحد ${item.optLong("average_unit_cost_toman")} تومان") })
                 }
                 if (role in setOf("owner", "branch_manager", "warehouse") && selectedStockId > 0) {
                     Divider()
