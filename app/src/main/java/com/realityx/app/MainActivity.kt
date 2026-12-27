@@ -1520,23 +1520,6 @@ private fun PurchasingPanel(apiUrl: String, token: String, branchText: String) {
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val branch = branchText.normalizedDigits().toIntOrNull()
-    fun loadMaintenance(deviceId: String) {
-        if (deviceId.toIntOrNull() == null) return
-        scope.launch {
-            try {
-                val data = withContext(Dispatchers.IO) {
-                    apiRequest(apiUrl, "/v1/devices/" + deviceId + "/maintenance", accessToken = token)
-                }
-                maintenancePlan = data.optJSONObject("plan") ?: JSONObject()
-                maintenanceRecords = data.optJSONArray("records") ?: org.json.JSONArray()
-                if (maintenancePlan.length() > 0) {
-                    maintenanceInterval = maintenancePlan.optString("interval_days", "90")
-                    maintenanceDueDate = maintenancePlan.optString("next_due_date", maintenanceDueDate)
-                    maintenanceInstructions = maintenancePlan.optString("instructions")
-                }
-            } catch (e: Exception) { message = e.message ?: "دریافت برنامه سرویس ناموفق بود." }
-        }
-    }
     fun refresh() {
         if (branch == null || branch !in 1..9) return
         scope.launch {
@@ -1768,6 +1751,23 @@ private fun EquipmentPanel(apiUrl: String, token: String, branchText: String, ro
                     technicianNotes = openRepair.optString("technician_notes")
                 }
             } catch (e: Exception) { message = e.message ?: "دریافت سوابق تعمیر ناموفق بود." }
+        }
+    }
+    fun loadMaintenance(deviceId: String) {
+        if (deviceId.toIntOrNull() == null) return
+        scope.launch {
+            try {
+                val data = withContext(Dispatchers.IO) {
+                    apiRequest(apiUrl, "/v1/devices/" + deviceId + "/maintenance", accessToken = token)
+                }
+                maintenancePlan = data.optJSONObject("plan") ?: JSONObject()
+                maintenanceRecords = data.optJSONArray("records") ?: org.json.JSONArray()
+                if (maintenancePlan.length() > 0) {
+                    maintenanceInterval = maintenancePlan.optString("interval_days", "90")
+                    maintenanceDueDate = maintenancePlan.optString("next_due_date", maintenanceDueDate)
+                    maintenanceInstructions = maintenancePlan.optString("instructions")
+                }
+            } catch (e: Exception) { message = e.message ?: "دریافت برنامه سرویس ناموفق بود." }
         }
     }
     fun refresh() {
