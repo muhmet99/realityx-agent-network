@@ -2180,8 +2180,9 @@ private fun EquipmentPanel(apiUrl: String, token: String, branchText: String, ro
                 devices = result.first
                 maintenanceDueList = result.second
                 inventoryParts = result.third
-                if (selectedPartId < 0 && inventoryParts.length() > 0)
-                    selectedPartId = inventoryParts.optJSONObject(0)?.optInt("id") ?: -1
+                if ((0 until inventoryParts.length()).none {
+                    inventoryParts.optJSONObject(it)?.optInt("id") == selectedPartId
+                }) selectedPartId = inventoryParts.optJSONObject(0)?.optInt("id") ?: -1
                 if (selectedDevice.isBlank() && devices.length() > 0)
                     selectedDevice = devices.optJSONObject(0)?.optString("id").orEmpty()
                 if (selectedDevice.isNotBlank()) {
