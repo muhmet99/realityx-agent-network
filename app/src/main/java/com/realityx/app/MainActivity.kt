@@ -87,7 +87,7 @@ private object LocalSnapshotStore {
         return generator.generateKey()
     }
 
-    private fun read(context: Context): JSONObject = try {
+    private fun read(context: Context): JSONObject {\n        return try {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val iv = prefs.getString(IV_KEY, null) ?: return JSONObject()
         val data = prefs.getString(DATA_KEY, null) ?: return JSONObject()
