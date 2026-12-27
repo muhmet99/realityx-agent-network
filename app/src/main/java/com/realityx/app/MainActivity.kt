@@ -102,6 +102,7 @@ private object LocalSnapshotStore {
     } catch (_: Exception) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
         JSONObject()
+        }
     }
 
     fun user(context: Context): JSONObject = read(context).optJSONObject("user") ?: JSONObject()
