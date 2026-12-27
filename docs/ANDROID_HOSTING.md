@@ -34,14 +34,21 @@ Before choosing a production pin, test exact Node.js and n8n versions on the tar
 Do not execute the full installation until the compatibility preflight has passed.
 
 ### Stage A — Android preflight
-Record Android version and security patch, CPU ABI (AArch64 expected), available RAM and free internal storage, Termux source/version, battery optimization state, and whether the device can stay on Wi-Fi and power for long-running tasks.
+
+A read-only diagnostic script is available at scripts/android/preflight.sh. After cloning the repository in Termux, run:
+
+    bash scripts/android/preflight.sh
+
+It reports Android release, CPU ABI, memory, storage and installed Termux packages. It does not install software or change settings. Also record the Termux installation source/version and whether the device can stay on Wi-Fi and power for long-running tasks.
 
 Do not install Termux and its add-ons from mixed signing sources. Use the same trusted distribution source for Termux and Termux:Boot.
 
 ### Stage B — Termux base
+
 Install Termux from F-Droid or official Termux GitHub releases. In Termux, update packages and install tools needed for PRoot-Distro, Git and process control. Install PRoot-Distro and create a Debian ARM64 userland.
 
 ### Stage C — Debian runtime
+
 Inside Debian:
 - Install Python, pip/venv, Git, certificates and build tools.
 - Install a supported Node.js version (20.19–24.x for n8n 2.x npm path).
@@ -50,6 +57,7 @@ Inside Debian:
 - Run FastAPI and n8n as separate processes with explicit logs and restart scripts.
 
 ### Stage D — Local integration
+
 - Keep the API on 127.0.0.1:8000 and n8n on 127.0.0.1:5678.
 - Configure the API's n8n base URL to the local loopback endpoint.
 - Use SQLite for the initial single-user phone deployment.
@@ -57,6 +65,7 @@ Inside Debian:
 - Run health checks and a test scenario end-to-end before enabling background startup.
 
 ### Stage E — Best-effort boot and background operation
+
 Install and open Termux:Boot once, then add a startup script under ~/.termux/boot/. The script should acquire a wake lock and launch PRoot processes. Disable battery optimization for Termux and its boot add-on where Android settings permit. Validate reboot recovery and process survival with screen off.
 
 Android 10 and vendor policies may still interrupt execution. REALITYX must persist run state and recover incomplete work after a restart; it must not rely on an in-memory process surviving indefinitely.
