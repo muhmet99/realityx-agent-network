@@ -228,7 +228,7 @@ def list_journals(branch_id: int = Query(ge=1, le=9), limit: int = Query(default
 @router.post("/journals/{journal_id}/reverse", status_code=201)
 def reverse_journal(journal_id: int, data: JournalReversalInput,
                     user: User = Depends(current_user), db: Session = Depends(get_db)):
-    original = db.get(JournalEntry, journal_id)
+    original = db.scalar(select(JournalEntry).where(JournalEntry.id == journal_id).with_for_update())
     if original is None:
         raise HTTPException(status_code=404, detail="سند حسابداری پیدا نشد.")
     accounting_access(user, original.branch_id, db)
