@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import DateTime, ForeignKey, Integer, String, select, func
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
-from auth import Base, User, current_user, get_db
+from auth import AuditEvent, Base, User, current_user, get_db
 from accounting import post_source_journal
 from business import InventoryItem, InventoryMovement, require_branch
 
@@ -355,6 +355,7 @@ def return_purchase(purchase_id: int, data: PurchaseReturnInput,
         source_key=f"purchase-return:{row.id}", lines=[
             ("2000", "کاهش بدهی تأمین‌کننده بابت مرجوعی", total, 0),
             ("1100", "کاهش موجودی کالا", 0, total)])
+    db.add(AuditEvent(actor_user_id=user.id, action="purchase_return_created"))
     db.commit()
     return {"id": row.id, "purchase_id": purchase.id, "total_toman": total,
         "reason": row.reason, "created_at": row.created_at.isoformat()}
