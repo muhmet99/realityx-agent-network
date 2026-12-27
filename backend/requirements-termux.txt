@@ -1,6 +1,6 @@
 # Android Termux local runtime (SQLite; no PostgreSQL server required)
 fastapi==0.115.6
-uvicorn==0.34.0
+uvicorn==0.58.0
 pydantic==2.10.4
 httpx==0.28.1
 SQLAlchemy==2.0.36
