@@ -444,6 +444,26 @@ def create_cash_movement(data: CashMovementInput, user: User = Depends(current_u
                             movement_type=data.movement_type, amount_toman=data.amount_toman,
                             description=data.description.strip())
     db.add(movement)
+    db.flush()
+    stamp = movement.created_at or datetime.now(timezone.utc)
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    if data.movement_type == "deposit":
+        journal_lines = [
+            ("1000", "افزایش وجه نقد صندوق", movement.amount_toman, 0),
+            ("3000", "تزریق سرمایه به صندوق", 0, movement.amount_toman),
+        ]
+        memo = "تزریق سرمایه به صندوق"
+    else:
+        journal_lines = [
+            ("3100", "برداشت مالک", movement.amount_toman, 0),
+            ("1000", "خروج وجه نقد از صندوق", 0, movement.amount_toman),
+        ]
+        memo = "برداشت مالک از صندوق"
+    post_source_journal(db, branch_id=movement.branch_id,
+        entry_date=stamp.astimezone(ZoneInfo("Asia/Tehran")).date(),
+        description=f"{memo} #{movement.id}", created_by=user.id,
+        source_key=f"cash-movement:{movement.id}", lines=journal_lines)
     db.commit()
     db.refresh(movement)
     return {"id": movement.id, "branch_id": movement.branch_id,
