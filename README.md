@@ -17,10 +17,14 @@ REALITYX is an independent, extensible automation platform hosted initially on t
 ## Current implementation status
 
 This branch is an early scaffold, not a production-ready platform:
-- FastAPI currently provides a simulation/session API backed by SQLite.
-- The current web UI is a starter simulation interface.
+- FastAPI provides the original simulation/session API and a new generic automation scenario-definition API.
+- Automation scenarios have a versioned JSON contract, immutable version history, dependency-graph validation and export.
+- High/critical-risk scenario definitions cannot disable human approval.
+- Unit tests cover dependency ordering, unknown dependencies, cycles and critical-risk approval policy.
+- The API does not execute generic scenarios yet; n8n dispatch, prompt-to-plan generation, authentication and runtime integration remain future work.
+- The current web UI is still a starter simulation interface.
 - Two n8n workflow exports handle simulation intake and turns; they are inactive until imported and activated in a running n8n instance.
-- Generic prompt-driven scenario planning, independent multi-agent runtime, production authentication, persistent memory, real PBX/SIP calls, marketplace installation and Android app are not yet implemented.
+- Independent multi-agent runtime, persistent semantic memory, real PBX/SIP calls, marketplace installation and native Android app are not yet implemented.
 
 ## Android hosting constraint
 
