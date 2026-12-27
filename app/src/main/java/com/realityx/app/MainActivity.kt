@@ -1114,6 +1114,7 @@ private fun PurchasingPanel(apiUrl: String, token: String, branchText: String) {
     var supplierPhone by remember { mutableStateOf("") }
     var selectedSupplier by remember { mutableStateOf("") }
     var supplierBalance by remember { mutableStateOf(JSONObject()) }
+    var supplierPayments by remember { mutableStateOf(org.json.JSONArray()) }
     var supplierPaymentAmount by remember { mutableStateOf("") }
     var supplierPaymentMethod by remember { mutableStateOf("cash") }
     var itemName by remember { mutableStateOf("") }
@@ -1186,6 +1187,23 @@ private fun PurchasingPanel(apiUrl: String, token: String, branchText: String) {
                 }, modifier = Modifier.fillMaxWidth()) { Text("محاسبه مانده بدهی") }
                 if (supplierBalance.optInt("supplier_id") == selectedSupplier.toIntOrNull()) {
                     MetricCard("مانده بدهی", supplierBalance.optLong("balance_due_toman").toString(), "تومان", Modifier.fillMaxWidth())
+                }
+                OutlinedButton(enabled = !busy, onClick = {
+                    scope.launch {
+                        try {
+                            supplierPayments = withContext(Dispatchers.IO) {
+                                apiRequest(apiUrl, "/v1/suppliers/" + selectedSupplier + "/payments?branch_id=" + branch,
+                                    accessToken = token).optJSONArray("payments") ?: org.json.JSONArray()
+                            }
+                        } catch (e: Exception) { message = e.message ?: "دریافت سوابق تسویه ناموفق بود." }
+                    }
+                }, modifier = Modifier.fillMaxWidth()) { Text("نمایش سوابق تسویه") }
+                for (i in 0 until supplierPayments.length()) {
+                    val payment = supplierPayments.optJSONObject(i) ?: continue
+                    Text(payment.optLong("amount_toman").toString() + " تومان • " +
+                        if (payment.optString("payment_method") == "cash") "نقدی" else "بانکی")
+                    Text(payment.optString("created_at"), style = MaterialTheme.typography.bodySmall)
+                    Divider()
                 }
                 OutlinedTextField(supplierPaymentAmount, { supplierPaymentAmount = it.normalizedDigits().filter(Char::isDigit) },
                     label = { Text("مبلغ تسویه (تومان)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
