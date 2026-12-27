@@ -1216,6 +1216,21 @@ private fun HomeDashboard(padding: PaddingValues, serverStatus: String, branches
                 }
             }
         }
+        if (serverStatus.contains("اتصال برقرار نیست") || serverStatus.contains("اتصال ناموفق") ||
+            serverStatus.contains("در دسترس نیست") || serverStatus.contains("به‌روزرسانی اطلاعات ناموفق")) {
+            item {
+                Card(shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("حالت مشاهده آفلاین", fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onErrorContainer)
+                        Text("آخرین اطلاعات ذخیره‌شده نمایش داده می‌شود. در این نسخه، ثبت عملیات بدون اینترنت در صف همگام‌سازی قرار نمی‌گیرد؛ برای جلوگیری از ثبت ناقص، عملیات مالی، انبار و پیام‌ها را پس از برقراری اتصال انجام دهید.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer)
+                    }
+                }
+            }
+        }
         if (role in setOf("owner", "branch_manager", "accountant")) {
             item { Text("خلاصه عملکرد", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
             item {
