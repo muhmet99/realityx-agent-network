@@ -295,6 +295,7 @@ def create_service(data: ServiceInput, user: User = Depends(current_user),
     row = ServiceCatalog(branch_id=data.branch_id, title=data.title.strip(),
         unit=data.unit.strip(), price_toman=data.price_toman, created_by=user.id)
     db.add(row)
+    db.add(AuditEvent(actor_user_id=user.id, action="service_catalog_created"))
     db.commit()
     db.refresh(row)
     return {"id": row.id, "branch_id": row.branch_id, "title": row.title,
@@ -338,6 +339,7 @@ def create_sale_order(data: SaleOrderInput, user: User = Depends(current_user),
         db.add(SaleOrderLine(order_id=order.id, service_id=service_id, title=title,
             quantity=line.quantity, unit_price_toman=unit_price, line_total_toman=line_total))
     order.total_toman = total
+    db.add(AuditEvent(actor_user_id=user.id, action="sale_order_created"))
     db.commit()
     return {"id": order.id, "branch_id": order.branch_id, "status": order.status,
         "total_toman": order.total_toman, "created_at": order.created_at.isoformat()}
@@ -420,6 +422,7 @@ def update_sale_order_status(order_id: int, data: SaleOrderStatusInput,
         order.payment_method = data.payment_method
     order.status = data.status
     order.updated_at = datetime.now(timezone.utc)
+    db.add(AuditEvent(actor_user_id=user.id, action=f"sale_order_{data.status}"))
     db.commit()
     db.refresh(order)
     return _order_payload(order, db)
