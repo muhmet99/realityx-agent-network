@@ -90,8 +90,14 @@ private object LocalSnapshotStore {
     private fun read(context: Context): JSONObject {
         return try {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val iv = prefs.getString(IV_KEY, null) ?: return JSONObject()
-        val data = prefs.getString(DATA_KEY, null) ?: return JSONObject()
+        val iv = prefs.getString(IV_KEY, null)
+        val data = prefs.getString(DATA_KEY, null)
+        if (iv.isNullOrBlank() || data.isNullOrBlank()) {
+            if (prefs.contains("user") || prefs.contains("branches") || prefs.contains("dashboard")) {
+                prefs.edit().clear().apply()
+            }
+            return JSONObject()
+        }
         val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(javax.crypto.Cipher.DECRYPT_MODE, secretKey(),
             javax.crypto.spec.GCMParameterSpec(128, android.util.Base64.decode(iv, android.util.Base64.NO_WRAP)))
