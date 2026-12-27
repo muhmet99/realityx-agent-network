@@ -1348,7 +1348,7 @@ private fun HomeDashboard(padding: PaddingValues, serverStatus: String, branches
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("حالت مشاهده آفلاین", fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onErrorContainer)
-                        Text("آخرین اطلاعات ذخیره‌شده نمایش داده می‌شود. در این نسخه، ثبت عملیات بدون اینترنت در صف همگام‌سازی قرار نمی‌گیرد؛ برای جلوگیری از ثبت ناقص، عملیات مالی، انبار و پیام‌ها را پس از برقراری اتصال انجام دهید.",
+                        Text("آخرین اطلاعات ذخیره‌شده نمایش داده می‌شود. گزارش‌ها و پیام‌های کارکنان در صف امن رمزنگاری‌شده نگهداری و هنگام باز بودن صفحه ارتباطات یا مراجعه مجدد به آن ارسال می‌شوند؛ ثبت عملیات مالی و انبار در حالت آفلاین هنوز پشتیبانی نمی‌شود.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer)
                     }
@@ -4482,7 +4482,7 @@ private fun CommunicationsScreen(
                             }) { Text("حذف") }
                         }
                     }
-                    Text("متن و شناسه ارسال با رمزنگاری دستگاه محافظت می‌شوند؛ هر پیام پس از اتصال با همان کلید یکتا ارسال می‌شود.",
+                    Text("متن و شناسه ارسال با رمزنگاری دستگاه محافظت می‌شوند؛ هر پیام با باز بودن صفحه ارتباطات یا مراجعه مجدد به آن، پس از اتصال و با همان کلید یکتا ارسال می‌شود.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     OutlinedButton(onClick = { refresh() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                         Text("تلاش مجدد برای ارسال")
