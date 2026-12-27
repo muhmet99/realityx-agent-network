@@ -1906,6 +1906,7 @@ private fun LedgerPanel(apiUrl: String, token: String) {
     val scope = rememberCoroutineScope()
     var branchId by remember { mutableStateOf("1") }
     var balance by remember { mutableStateOf(JSONObject()) }
+    var journals by remember { mutableStateOf(org.json.JSONArray()) }
     var message by remember { mutableStateOf("برای مشاهده تراز آزمایشی، شعبه را انتخاب کنید.") }
     var busy by remember { mutableStateOf(false) }
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -1917,8 +1918,17 @@ private fun LedgerPanel(apiUrl: String, token: String) {
                 if (branch == null || branch !in 1..9) { message = "شماره شعبه نامعتبر است." } else {
                     busy = true
                     scope.launch {
-                        try { balance = withContext(Dispatchers.IO) { apiRequest(apiUrl, "/v1/accounting/trial-balance?branch_id=" + branch, accessToken = token) }; message = if (balance.optBoolean("balanced")) "تراز آزمایشی متوازن است." else "هشدار: جمع بدهکار و بستانکار برابر نیست." }
-                        catch (e: Exception) { message = e.message ?: "دریافت تراز ناموفق بود." }
+                        try {
+                            val data = withContext(Dispatchers.IO) {
+                                Pair(
+                                    apiRequest(apiUrl, "/v1/accounting/trial-balance?branch_id=" + branch, accessToken = token),
+                                    apiRequest(apiUrl, "/v1/accounting/journals?branch_id=" + branch + "&limit=30", accessToken = token)
+                                )
+                            }
+                            balance = data.first
+                            journals = data.second.optJSONArray("journals") ?: org.json.JSONArray()
+                            message = if (balance.optBoolean("balanced")) "تراز آزمایشی متوازن است." else "هشدار: جمع بدهکار و بستانکار برابر نیست."
+                        } catch (e: Exception) { message = e.message ?: "دریافت تراز ناموفق بود." }
                         finally { busy = false }
                     }
                 }
@@ -1933,6 +1943,21 @@ private fun LedgerPanel(apiUrl: String, token: String) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(item.optString("code") + " • " + item.optString("name"), modifier = Modifier.weight(1f))
                         Text(item.optLong("balance_toman").toString() + " تومان")
+                    }
+                    Divider()
+                }
+                Text("آخرین اسناد دفتر روزنامه", fontWeight = FontWeight.SemiBold)
+                if (journals.length() == 0) Text("سندی برای این شعبه ثبت نشده است.")
+                for (i in 0 until journals.length()) {
+                    val entry = journals.optJSONObject(i) ?: continue
+                    Text(entry.optString("description"), fontWeight = FontWeight.Medium)
+                    Text(entry.optString("entry_date") + " • " + entry.optString("reference"),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val lines = entry.optJSONArray("lines") ?: org.json.JSONArray()
+                    for (j in 0 until lines.length()) {
+                        val line = lines.optJSONObject(j) ?: continue
+                        Text(line.optString("account_code") + "  بدهکار: " + line.optLong("debit_toman") +
+                            "  بستانکار: " + line.optLong("credit_toman"), style = MaterialTheme.typography.bodySmall)
                     }
                     Divider()
                 }
