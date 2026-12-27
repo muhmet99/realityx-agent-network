@@ -96,6 +96,8 @@ def test_first_login_password_rotation_and_owner_session_controls(monkeypatch):
             "branch_id": 1, "opening_balance_toman": 135000,
         })
         assert reopened_with_shortage.status_code == 201
+        assert reopened_with_shortage.json()["opening_adjustment_toman"] == -5000
+        assert reopened_with_shortage.json()["opening_adjustment_type"] == "shortage"
         from datetime import datetime
         from zoneinfo import ZoneInfo
         business_day = datetime.now(ZoneInfo("Asia/Tehran")).date().isoformat()
