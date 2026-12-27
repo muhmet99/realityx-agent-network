@@ -3,7 +3,7 @@
 سامانه ابری فارسی برای مدیریت ۹ شعبه خدمات فتوکپی و چاپ؛ شامل یک اپلیکیشن اندروید واحد با پنل‌های نقش‌محور و Backend مرکزی.
 
 ### پیوست پیام‌های کارکنان
-- `POST /v1/internal/messages/{message_id}/attachments` فایل‌های PDF، JPG، PNG یا متن را با سقف ۵ مگابایت به پیام متصل می‌کند.
+- `POST /v1/internal/messages/{message_id}/attachments` فایل‌های PDF، JPG، PNG یا متن را با سقف ۵ مگابایت به پیام متصل می‌کند. هر پیام حداکثر ۱۰ پیوست و مجموعاً ۲۰ مگابایت می‌پذیرد.
 - `GET /v1/internal/messages/{message_id}/attachments` فهرست پیوست‌ها و `GET /v1/internal/messages/{message_id}/attachments/{attachment_id}` محتوای فایل را برمی‌گرداند.
 - دسترسی فقط برای مالک یا فرستنده همان پیام است؛ نام فایل پاک‌سازی و امضای نوع فایل بررسی می‌شود.
 
