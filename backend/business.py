@@ -330,8 +330,8 @@ def preview_assistant_command(data: AssistantCommandPreviewInput,
         raise HTTPException(status_code=422, detail="روش پرداخت را مشخص کنید: نقدی یا کارت‌خوان.")
     intent = intent_terms[0]
     if intent == "فروش":
-        if user.role not in {"owner", "branch_manager", "staff"}:
-            raise HTTPException(status_code=403, detail="ثبت فروش برای نقش شما مجاز نیست.")
+        if user.role not in {"owner", "branch_manager"}:
+            raise HTTPException(status_code=403, detail="فرمان صوتی ثبت مبلغ فروش فقط برای مدیر مجاز است؛ کارکنان باید از تعرفه‌های مصوب سفارش ثبت کنند.")
         payload = {"branch_id": data.branch_id, "amount_toman": amount,
             "payment_method": payment_method, "description": normalized[:500]}
         intent_code = "sale"
@@ -387,8 +387,8 @@ def confirm_assistant_command(command_id: int, user: User = Depends(current_user
         raise HTTPException(status_code=410, detail="مهلت تأیید فرمان تمام شده است؛ لطفاً فرمان را دوباره بگویید.")
     payload = json.loads(command.payload_json)
     if command.intent == "sale":
-        if user.role not in {"owner", "branch_manager", "staff"}:
-            raise HTTPException(status_code=403, detail="ثبت فروش برای نقش شما مجاز نیست.")
+        if user.role not in {"owner", "branch_manager"}:
+            raise HTTPException(status_code=403, detail="اجرای فرمان صوتی فروش فقط برای مدیر مجاز است.")
         row = Sale(branch_id=command.branch_id, created_by=user.id,
             amount_toman=payload["amount_toman"], payment_method=payload["payment_method"],
             description=payload["description"])
