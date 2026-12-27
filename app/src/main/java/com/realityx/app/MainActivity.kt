@@ -2916,6 +2916,12 @@ private fun LedgerPanel(apiUrl: String, token: String, branches: List<BranchUi>,
     var closeEnd by remember { mutableStateOf(LocalDate.now().toString()) }
     var closedPeriods by remember { mutableStateOf(org.json.JSONArray()) }
     var closeNote by remember { mutableStateOf("") }
+    var terminalCode by remember { mutableStateOf("") }
+    var bankStart by remember { mutableStateOf(LocalDate.now().withDayOfMonth(1).toString()) }
+    var bankEnd by remember { mutableStateOf(LocalDate.now().toString()) }
+    var bankStatement by remember { mutableStateOf("") }
+    var bankReference by remember { mutableStateOf("") }
+    var reconciliations by remember { mutableStateOf(org.json.JSONArray()) }
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("دفتر کل و تراز آزمایشی", fontWeight = FontWeight.Bold)
@@ -3022,6 +3028,72 @@ private fun LedgerPanel(apiUrl: String, token: String, branches: List<BranchUi>,
                     }
                     Divider()
                 }
+            }
+            Divider()
+            Text("تطبیق کارت‌خوان و صورت‌حساب بانک", fontWeight = FontWeight.Bold)
+            Text("مبلغ فروش کارت‌خوان ثبت‌شده در سامانه با مبلغ واریزی صورت‌حساب مقایسه می‌شود؛ اختلاف به‌صورت جداگانه نمایش داده خواهد شد.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OutlinedTextField(terminalCode, { terminalCode = it },
+                label = { Text("شناسه پایانه / کارت‌خوان") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(bankStart, { bankStart = it.normalizedDigits() },
+                label = { Text("از تاریخ (YYYY-MM-DD)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(bankEnd, { bankEnd = it.normalizedDigits() },
+                label = { Text("تا تاریخ (YYYY-MM-DD)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(bankStatement, { bankStatement = it.normalizedDigits().filter(Char::isDigit) },
+                label = { Text("مبلغ واریزی طبق صورت‌حساب (تومان)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(bankReference, { bankReference = it },
+                label = { Text("شماره پیگیری بانک (اختیاری)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            Button(enabled = !busy && role in setOf("owner", "accountant"), onClick = {
+                val branch = branchId.toIntOrNull()
+                val amount = bankStatement.toLongOrNull()
+                val valid = runCatching {
+                    val start = LocalDate.parse(bankStart)
+                    val end = LocalDate.parse(bankEnd)
+                    !end.isBefore(start) && java.time.temporal.ChronoUnit.DAYS.between(start, end) <= 93
+                }.getOrDefault(false)
+                if (branch == null || branches.none { it.number == branch } ||
+                    terminalCode.trim().length < 2 || amount == null || !valid) {
+                    message = "شناسه پایانه، بازه حداکثر ۹۳ روزه و مبلغ معتبر وارد کنید."
+                } else {
+                    scope.launch {
+                        busy = true
+                        try {
+                            val result = withContext(Dispatchers.IO) {
+                                apiRequest(apiUrl, "/v1/accounting/bank-reconciliations", "POST", token,
+                                    JSONObject().put("branch_id", branch).put("terminal_code", terminalCode.trim())
+                                        .put("start_date", bankStart).put("end_date", bankEnd)
+                                        .put("statement_toman", amount).put("reference", bankReference.trim()))
+                            }
+                            val difference = result.optLong("difference_toman")
+                            message = if (difference == 0L) "تطبیق کارت‌خوان موفق بود؛ اختلاف صفر است."
+                                else "تطبیق ثبت شد؛ اختلاف صورت‌حساب با فروش: $difference تومان."
+                            bankStatement = ""; bankReference = ""
+                        } catch (e: Exception) { message = e.message ?: "تطبیق کارت‌خوان ناموفق بود." }
+                        finally { busy = false }
+                    }
+                }
+            }, modifier = Modifier.fillMaxWidth()) { Text("ثبت تطبیق کارت‌خوان") }
+            Button(enabled = !busy && branchId.toIntOrNull() != null, onClick = {
+                val branch = branchId.toIntOrNull() ?: return@Button
+                scope.launch {
+                    busy = true
+                    try {
+                        val result = withContext(Dispatchers.IO) {
+                            apiRequest(apiUrl, "/v1/accounting/bank-reconciliations?branch_id=$branch", accessToken = token)
+                        }
+                        reconciliations = result.optJSONArray("reconciliations") ?: org.json.JSONArray()
+                        message = "سوابق تطبیق کارت‌خوان دریافت شد."
+                    } catch (e: Exception) { message = e.message ?: "دریافت سوابق تطبیق ناموفق بود." }
+                    finally { busy = false }
+                }
+            }, modifier = Modifier.fillMaxWidth()) { Text("نمایش سوابق تطبیق") }
+            for (i in 0 until reconciliations.length()) {
+                val row = reconciliations.optJSONObject(i) ?: continue
+                Text(row.optString("terminal_code") + " • " + row.optString("start_date") +
+                    " تا " + row.optString("end_date"), fontWeight = FontWeight.Medium)
+                Text("فروش ثبت‌شده: " + row.optLong("expected_toman") + " • صورت‌حساب: " +
+                    row.optLong("statement_toman") + " • اختلاف: " + row.optLong("difference_toman"),
+                    style = MaterialTheme.typography.bodySmall)
             }
             Divider()
             Text("بستن دوره مالی", fontWeight = FontWeight.Bold)
