@@ -1073,6 +1073,7 @@ private fun OperationsScreen(
             OutlinedButton(onClick = { inventoryMode = !inventoryMode }, modifier = Modifier.fillMaxWidth()) { Text(if (inventoryMode) "بستن انبار" else "مدیریت موجودی انبار") }
             if (inventoryMode) InventoryPanel(apiUrl, token, branches, role)
         }
+        if (role in setOf("owner", "branch_manager", "accountant")) {
         Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(branchId, { branchId = it.normalizedDigits().filter(Char::isDigit) },
@@ -1112,6 +1113,21 @@ private fun OperationsScreen(
                     }
                 }
                 if (resultMessage.isNotBlank()) Text(resultMessage, color = if (resultMessage.contains("موفقیت")) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error)
+            }
+        }
+        }
+        if (role == "staff") {
+            if (branches.size > 1) {
+                Text("شعبه کاری", fontWeight = FontWeight.SemiBold)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    branches.forEach { branch ->
+                        FilterChip(selected = branchId == branch.number.toString(),
+                            onClick = { branchId = branch.number.toString() }, label = { Text(branch.title) })
+                    }
+                }
+            } else {
+                Text("شعبه مجاز: " + (branches.firstOrNull()?.title ?: branchId))
             }
         }
         if (role in setOf("owner", "branch_manager", "staff")) {
