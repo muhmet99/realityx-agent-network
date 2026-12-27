@@ -616,6 +616,9 @@ def edit_sale_order(order_id: int, data: SaleOrderUpdateInput,
         title = (line.title or "").strip()
         unit_price = line.unit_price_toman
         service_id = line.service_id
+        if user.role == "staff" and (service_id is None or unit_price is not None):
+            raise HTTPException(status_code=403,
+                detail="کارمند فقط می‌تواند از تعرفه مصوب شعبه سفارش ثبت کند؛ قیمت دستی مجاز نیست.")
         if service_id is not None:
             service = db.get(ServiceCatalog, service_id)
             if service is None or not service.is_active or (
