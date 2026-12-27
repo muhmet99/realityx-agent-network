@@ -437,11 +437,47 @@ def create_expense(data: ExpenseInput, user: User = Depends(current_user), db: S
             "created_at": expense.created_at.isoformat()}
 
 
+def current_cash_on_hand(branch_id: int, db: Session) -> int:
+    # Import lazily because cash_sessions depends on this module.
+    from cash_sessions import CashSession, session_expected_balance
+    active = db.scalar(select(CashSession).where(
+        CashSession.branch_id == branch_id, CashSession.status == "open"))
+    if active is not None:
+        return session_expected_balance(active, db)
+    latest = db.scalar(select(CashSession).where(
+        CashSession.branch_id == branch_id, CashSession.status == "closed")
+        .order_by(CashSession.closed_at.desc()).limit(1))
+    start_at = latest.closed_at if latest is not None else None
+    if latest is not None:
+        base = int(latest.counted_balance_toman or 0)
+    else:
+        base = 0
+    filters = [Sale.branch_id == branch_id, Sale.payment_method == "cash"]
+    sale_query = select(func.coalesce(func.sum(Sale.amount_toman), 0)).where(*filters)
+    expense_query = select(func.coalesce(func.sum(Expense.amount_toman), 0)).where(
+        Expense.branch_id == branch_id, Expense.payment_method == "cash")
+    deposit_query = select(func.coalesce(func.sum(CashMovement.amount_toman), 0)).where(
+        CashMovement.branch_id == branch_id, CashMovement.movement_type == "deposit")
+    withdrawal_query = select(func.coalesce(func.sum(CashMovement.amount_toman), 0)).where(
+        CashMovement.branch_id == branch_id, CashMovement.movement_type == "withdrawal")
+    if start_at is not None:
+        sale_query = sale_query.where(Sale.created_at > start_at)
+        expense_query = expense_query.where(Expense.created_at > start_at)
+        deposit_query = deposit_query.where(CashMovement.created_at > start_at)
+        withdrawal_query = withdrawal_query.where(CashMovement.created_at > start_at)
+    return base + int(db.scalar(sale_query) or 0) - int(db.scalar(expense_query) or 0) + int(
+        db.scalar(deposit_query) or 0) - int(db.scalar(withdrawal_query) or 0)
+
+
 @router.post("/cash-movements", status_code=201)
 def create_cash_movement(data: CashMovementInput, user: User = Depends(current_user), db: Session = Depends(get_db)):
     require_branch(user, data.branch_id, db)
     if user.role not in {"owner", "branch_manager", "accountant"}:
         raise HTTPException(status_code=403, detail="ثبت واریز و برداشت برای نقش شما مجاز نیست.")
+    if data.movement_type == "withdrawal":
+        available = current_cash_on_hand(data.branch_id, db)
+        if data.amount_toman > available:
+            raise HTTPException(status_code=409, detail="موجودی نقدی صندوق برای این برداشت کافی نیست.")
     movement = CashMovement(branch_id=data.branch_id, created_by=user.id,
                             movement_type=data.movement_type, amount_toman=data.amount_toman,
                             description=data.description.strip())
@@ -506,7 +542,8 @@ def dashboard(branch_id: int | None = Query(default=None, ge=1, le=9),
     withdrawals = total(CashMovement, CashMovement.movement_type == "withdrawal")
     cash_sales_all = total(Sale, Sale.payment_method == "cash")
     cash_expenses_all = total(Expense, Expense.payment_method == "cash")
-    cash_balance = cash_sales_all - cash_expenses_all + deposits - withdrawals
+    # Respect the current cash session opening/counting baseline where one exists.
+    cash_balance = sum(current_cash_on_hand(branch_id, db) for branch_id in branch_ids)
 
     rows = []
     for branch in db.scalars(select(Branch).where(Branch.id.in_(branch_ids)).order_by(Branch.id)).all():
