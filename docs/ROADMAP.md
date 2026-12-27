@@ -47,7 +47,7 @@ The target is a prompt-driven general-purpose automation platform hosted initial
 - [ ] Add user/project authorization model before enabling remote access.
 - [ ] Add health/readiness endpoints and structured logging.
 - [x] Add API lifecycle tests for run creation, approval/rejection, idempotency, cancellation and audit immutability.
-- [ ] Verify the new runtime tests in CI and add failure/concurrency integration coverage.
+- [ ] Verify latest agent-registry CI run and add failure/concurrency integration coverage.
 
 ## Phase 4 — n8n orchestration foundation
 - [ ] Verify pinned n8n 2.x runtime on ARM64.
@@ -58,8 +58,10 @@ The target is a prompt-driven general-purpose automation platform hosted initial
 - [ ] Verify workflows in the running phone-hosted n8n instance.
 
 ## Phase 5 — Agent Runtime and registry
-- [ ] Implement agent manifest schema and registry API.
-- [ ] Implement tool allowlists, scoped credentials and per-agent resource budgets.
+- [x] Implement persistent agent registry, ten role templates, bounded budgets, allowlist validation and fail-closed admin mutations.
+- [ ] Implement agent manifest package format, signature verification and lifecycle versioning.
+- [x] Store declarative tool allowlists and per-agent step/time/model-call budgets (no executor grants yet).
+- [ ] Implement scoped credentials and enforce allowlists in the future executor.
 - [ ] Implement model gateway and provider health checks.
 - [ ] Implement multi-agent task delegation and result aggregation.
 - [ ] Add agent versioning, validation, rollback and evaluation.
