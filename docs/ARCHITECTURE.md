@@ -36,7 +36,7 @@ The existing conversation-simulation experience is retained as an example domain
 ## Scenario Specification
 Every scenario is versioned and portable. The schema includes schema_version, scenario_id, version, name, description, input_schema, output_schema, constraints, steps with stable IDs/dependencies/agent/tool references/bounded execution settings, permissions, risk_level, approval_policy, budgets, acceptance_criteria and failure_policy.
 
-Never execute arbitrary generated code or import an untrusted workflow automatically. Generated plans must first pass schema validation, policy checks and approval rules. Export/import must preserve version and provenance metadata.
+Never execute arbitrary generated code or import an untrusted workflow automatically. Generated plans must first pass schema validation, policy checks and approval rules. Export/import must preserve version and provenance metadata. The current import endpoint deliberately creates a new local scenario identity and imports only the validated current specification; it does not trust imported status, validation claims or runtime state.
 
 ## Agent contract
 An agent package has a stable ID and semantic version, role/instructions, capability declarations, model policy, allowed tool scopes, memory policy, resource limits, health check, evaluation criteria and provenance/signature metadata.
