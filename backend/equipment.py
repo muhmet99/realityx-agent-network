@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import Date, DateTime, ForeignKey, Integer, String, UniqueConstraint, select
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
-from auth import Base, User, current_user, get_db
+from auth import AuditEvent, Base, User, current_user, get_db
 from business import require_branch
 from accounting import post_source_journal
 
@@ -187,6 +187,7 @@ def set_maintenance_plan(device_id: int, data: MaintenancePlanInput,
         plan.active = True
         plan.updated_by = user.id
         plan.updated_at = datetime.now(timezone.utc)
+    db.add(AuditEvent(actor_user_id=user.id, action="device_maintenance_plan_updated"))
     db.commit()
     return {"id": plan.id, "device_id": device_id, "interval_days": plan.interval_days,
         "next_due_date": plan.next_due_date.isoformat(), "active": plan.active}
@@ -215,6 +216,7 @@ def complete_maintenance(device_id: int, data: MaintenanceCompleteInput,
     plan.next_due_date = next_due
     plan.updated_by = user.id
     plan.updated_at = datetime.now(timezone.utc)
+    db.add(AuditEvent(actor_user_id=user.id, action="device_maintenance_completed"))
     db.commit()
     return {"id": row.id, "device_id": device_id,
         "completed_at": row.completed_at.isoformat(), "next_due_date": next_due.isoformat()}
