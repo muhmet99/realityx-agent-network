@@ -108,6 +108,28 @@ class RuntimeApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["status"], "rejected")
 
+    def test_rejection_closes_remaining_approval_requests(self):
+        created = self.client.post("/v1/automation/scenarios", json={
+            "name": "Two approvals",
+            "approval_policy": "every_step",
+            "steps": [
+                {"id": "first", "title": "First"},
+                {"id": "second", "title": "Second"},
+            ],
+        })
+        scenario_id = created.json()["id"]
+        self.client.post(f"/v1/automation/scenarios/{scenario_id}/validate")
+        run = self.client.post("/v1/automation/runs", json={"scenario_id": scenario_id}).json()
+        self.assertEqual(len(run["approvals"]), 2)
+        first = run["approvals"][0]
+        rejected = self.client.post(
+            f"/v1/automation/runs/{run['id']}/approvals/{first['id']}",
+            json={"decision": "rejected", "decided_by": "reviewer", "reason": "Denied"},
+        )
+        self.assertEqual(rejected.status_code, 200)
+        self.assertEqual(rejected.json()["status"], "rejected")
+        self.assertTrue(all(item["status"] != "pending" for item in rejected.json()["approvals"]))
+
     def test_audit_events_are_append_only(self):
         scenario_id = self.create_validated()
         created = self.client.post("/v1/automation/runs", json={"scenario_id": scenario_id}).json()
