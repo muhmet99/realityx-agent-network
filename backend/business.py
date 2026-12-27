@@ -13,6 +13,7 @@ from sqlalchemy import DateTime, ForeignKey, Integer, String, UniqueConstraint, 
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from auth import Base, Branch, User, current_user, get_db
+from accounting import post_source_journal
 
 router = APIRouter(prefix="/v1", tags=["branch-operations"])
 
@@ -146,6 +147,18 @@ def create_sale(data: SaleInput, user: User = Depends(current_user), db: Session
     sale = Sale(branch_id=data.branch_id, created_by=user.id, amount_toman=data.amount_toman,
                 payment_method=data.payment_method, description=data.description.strip())
     db.add(sale)
+    db.flush()
+    payment_account = "1000" if data.payment_method == "cash" else "1010"
+    stamp = sale.created_at
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    journal_date = stamp.astimezone(ZoneInfo("Asia/Tehran")).date()
+    post_source_journal(db, branch_id=sale.branch_id, entry_date=journal_date,
+        description=f"ثبت خودکار فروش #{sale.id}", created_by=user.id,
+        source_key=f"sale:{sale.id}", lines=[
+            (payment_account, "دریافت وجه فروش", sale.amount_toman, 0),
+            ("4000", "درآمد خدمات", 0, sale.amount_toman),
+        ])
     db.commit()
     db.refresh(sale)
     return {"id": sale.id, "branch_id": sale.branch_id, "amount_toman": sale.amount_toman,
@@ -161,6 +174,22 @@ def create_expense(data: ExpenseInput, user: User = Depends(current_user), db: S
                       payment_method=data.payment_method, category=data.category.strip(),
                       description=data.description.strip())
     db.add(expense)
+    db.flush()
+    payment_account = "1000" if data.payment_method == "cash" else "1010"
+    category = expense.category.strip()
+    normalized = category.replace("ي", "ی").replace("ك", "ک")
+    expense_account = "5100" if "تعمیر" in normalized else (
+        "5000" if any(word in normalized for word in ("ملزومات", "کاغذ", "تونر", "جوهر")) else "5200")
+    stamp = expense.created_at
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    journal_date = stamp.astimezone(ZoneInfo("Asia/Tehran")).date()
+    post_source_journal(db, branch_id=expense.branch_id, entry_date=journal_date,
+        description=f"ثبت خودکار هزینه #{expense.id} - {category}", created_by=user.id,
+        source_key=f"expense:{expense.id}", lines=[
+            (expense_account, category, expense.amount_toman, 0),
+            (payment_account, "پرداخت هزینه", 0, expense.amount_toman),
+        ])
     db.commit()
     db.refresh(expense)
     return {"id": expense.id, "branch_id": expense.branch_id, "amount_toman": expense.amount_toman,
