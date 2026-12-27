@@ -1721,6 +1721,7 @@ private fun EquipmentPanel(apiUrl: String, token: String, branchText: String, ro
     var repairs by remember { mutableStateOf(org.json.JSONArray()) }
     var maintenancePlan by remember { mutableStateOf(JSONObject()) }
     var maintenanceRecords by remember { mutableStateOf(org.json.JSONArray()) }
+    var maintenanceDueList by remember { mutableStateOf(org.json.JSONArray()) }
     var maintenanceInterval by remember { mutableStateOf("90") }
     var maintenanceDueDate by remember { mutableStateOf(LocalDate.now().plusDays(90).toString()) }
     var maintenanceInstructions by remember { mutableStateOf("") }
@@ -1758,10 +1759,15 @@ private fun EquipmentPanel(apiUrl: String, token: String, branchText: String, ro
         scope.launch {
             busy = true
             try {
-                devices = withContext(Dispatchers.IO) {
-                    apiRequest(apiUrl, "/v1/devices?branch_id=" + branch, accessToken = token)
-                        .optJSONArray("devices") ?: org.json.JSONArray()
+                val result = withContext(Dispatchers.IO) {
+                    val deviceRows = apiRequest(apiUrl, "/v1/devices?branch_id=" + branch,
+                        accessToken = token).optJSONArray("devices") ?: org.json.JSONArray()
+                    val dueRows = apiRequest(apiUrl, "/v1/maintenance/due?branch_id=" + branch,
+                        accessToken = token).optJSONArray("plans") ?: org.json.JSONArray()
+                    deviceRows to dueRows
                 }
+                devices = result.first
+                maintenanceDueList = result.second
                 if (selectedDevice.isBlank() && devices.length() > 0)
                     selectedDevice = devices.optJSONObject(0)?.optString("id").orEmpty()
                 if (selectedDevice.isNotBlank()) {
@@ -1798,6 +1804,15 @@ private fun EquipmentPanel(apiUrl: String, token: String, branchText: String, ro
                         finally { busy = false }
                     }
                 }, modifier = Modifier.fillMaxWidth()) { Text("ثبت دستگاه جدید") }
+            }
+            if (maintenanceDueList.length() > 0) {
+                Text("سرویس‌های نزدیک موعد", fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.error)
+                for (i in 0 until maintenanceDueList.length()) {
+                    val plan = maintenanceDueList.optJSONObject(i) ?: continue
+                    Text(plan.optString("device_name") + " • " + plan.optString("next_due_date") +
+                        (if (plan.optBoolean("overdue")) " • عقب‌افتاده" else " • نزدیک موعد"))
+                }
             }
             if (devices.length() > 0) {
                 Text("دستگاه موردنظر", fontWeight = FontWeight.SemiBold)
