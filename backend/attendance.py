@@ -289,6 +289,13 @@ def request_leave(data: LeaveInput, user: User = Depends(current_user),
         raise HTTPException(status_code=403, detail="ثبت درخواست مرخصی برای نقش شما مجاز نیست.")
     if data.end_date < data.start_date:
         raise HTTPException(status_code=422, detail="تاریخ پایان مرخصی نمی‌تواند قبل از شروع باشد.")
+    overlap = db.scalar(select(LeaveRequest.id).where(
+        LeaveRequest.user_id == user.id, LeaveRequest.branch_id == data.branch_id,
+        LeaveRequest.status.in_(["pending", "approved"]),
+        LeaveRequest.start_date <= data.end_date,
+        LeaveRequest.end_date >= data.start_date).limit(1))
+    if overlap is not None:
+        raise HTTPException(status_code=409, detail="برای این بازه درخواست مرخصی فعال یا تأییدشده دارید.")
     row = LeaveRequest(user_id=user.id, branch_id=data.branch_id,
         start_date=data.start_date, end_date=data.end_date, reason=data.reason.strip())
     db.add(row)
