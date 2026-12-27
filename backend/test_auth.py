@@ -196,3 +196,60 @@ def test_login_is_temporarily_locked_after_five_failed_attempts():
         })
         assert blocked.status_code == 429
         assert "قفل" in blocked.json()["detail"]
+
+
+
+def test_staff_cannot_read_inventory_or_manager_attendance_and_is_branch_scoped():
+    import uuid
+    from auth import Branch, SessionLocal, User, hash_password
+
+    suffix = uuid.uuid4().hex[:10]
+    owner_name = f"test-owner-{suffix}"
+    staff_name = f"test-staff-{suffix}"
+    with TestClient(main.app) as client:
+        with SessionLocal() as db:
+            owner = User(username=owner_name, password_hash=hash_password("Owner-test-password-123!"),
+                         role="owner", is_active=True, must_change_password=False)
+            db.add(owner)
+            db.commit()
+
+        owner_login = client.post("/v1/auth/login", json={
+            "username": owner_name, "password": "Owner-test-password-123!"
+        })
+        assert owner_login.status_code == 200
+        owner_headers = {"Authorization": f"Bearer {owner_login.json()['access_token']}"}
+
+        created = client.post("/v1/auth/users", headers=owner_headers, json={
+            "username": staff_name, "password": "Staff-test-password-123!",
+            "role": "staff", "branch_ids": [1]
+        })
+        assert created.status_code == 201
+
+        first_login = client.post("/v1/auth/login", json={
+            "username": staff_name, "password": "Staff-test-password-123!"
+        })
+        assert first_login.status_code == 200
+        first_headers = {"Authorization": f"Bearer {first_login.json()['access_token']}"}
+        changed = client.post("/v1/auth/change-password", headers=first_headers, json={
+            "current_password": "Staff-test-password-123!",
+            "new_password": "Staff-final-password-456!"
+        })
+        assert changed.status_code == 200
+
+        staff_login = client.post("/v1/auth/login", json={
+            "username": staff_name, "password": "Staff-final-password-456!"
+        })
+        assert staff_login.status_code == 200
+        staff_headers = {"Authorization": f"Bearer {staff_login.json()['access_token']}"}
+
+        assert client.get("/v1/branches", headers=staff_headers).json()["branches"] == [
+            {"id": 1, "name": "شعبه 1"}
+        ]
+        assert client.get("/v1/inventory?branch_id=1", headers=staff_headers).status_code == 403
+        assert client.get("/v1/inventory/alerts?branch_id=1", headers=staff_headers).status_code == 403
+        assert client.get("/v1/inventory/valuation?branch_id=1", headers=staff_headers).status_code == 403
+        assert client.get("/v1/attendance/summary", headers=staff_headers).status_code == 403
+        assert client.get("/v1/attendance/staff?branch_id=1", headers=staff_headers).status_code == 403
+        assert client.get("/v1/payroll?branch_id=1", headers=staff_headers).status_code == 403
+        assert client.get("/v1/auth/users", headers=staff_headers).status_code == 403
+        assert client.get("/v1/attendance/me?branch_id=2", headers=staff_headers).status_code == 403
