@@ -46,9 +46,6 @@ def test_financial_export_cash_reconciliation_repairs_and_attendance():
             "description": "فروش کارت آزمون",
         }).status_code == 201
 
-        assert client.post("/v1/assistant/commands/preview", headers=staff_headers, json={
-            "branch_id": 1, "command_text": "فروش ۲۵۰ هزار تومان نقدی شعبه ۱",
-        }).status_code == 403
         preview = client.post("/v1/assistant/commands/preview", headers=owner_headers, json={
             "branch_id": 1, "command_text": "فروش ۲۵۰ هزار تومان نقدی شعبه ۱",
         })
@@ -151,6 +148,7 @@ def test_financial_export_cash_reconciliation_repairs_and_attendance():
             "password": "Attendance-final-password-456!",
         })
         staff_headers = {"Authorization": f"Bearer {staff_login.json()['access_token']}"}
+        assert client.post('/v1/assistant/commands/preview', headers=staff_headers, json={'branch_id': 1, 'command_text': 'فروش ۲۵۰ هزار تومان نقدی شعبه ۱'}).status_code == 403
         assert client.post("/v1/sales", headers=staff_headers, json={
             "branch_id": 1, "amount_toman": 1, "payment_method": "cash",
             "description": "staff direct-sale bypass must be denied",
