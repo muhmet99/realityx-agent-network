@@ -8,6 +8,8 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 import agents
+import automation
+import runtime
 import app as app_module
 
 
@@ -16,9 +18,13 @@ class AgentRegistryTests(unittest.TestCase):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.old_app_db = app_module.DB
         self.old_agents_db = agents.DB_PATH
+        self.old_automation_db = automation.DB_PATH
+        self.old_runtime_db = runtime.DB_PATH
         self.db_path = Path(self.temp_dir.name) / "agents.sqlite3"
         app_module.DB = self.db_path
         agents.DB_PATH = self.db_path
+        automation.DB_PATH = self.db_path
+        runtime.DB_PATH = self.db_path
         self.client_context = TestClient(app_module.app)
         self.client = self.client_context.__enter__()
 
@@ -26,6 +32,8 @@ class AgentRegistryTests(unittest.TestCase):
         self.client_context.__exit__(None, None, None)
         app_module.DB = self.old_app_db
         agents.DB_PATH = self.old_agents_db
+        automation.DB_PATH = self.old_automation_db
+        runtime.DB_PATH = self.old_runtime_db
         self.temp_dir.cleanup()
 
     def test_builtin_role_templates_are_seeded_and_inert(self):
