@@ -489,7 +489,7 @@ def create_service(data: ServiceInput, user: User = Depends(current_user),
         "unit": row.unit, "price_toman": row.price_toman}
 
 
-@router.patch("/services/{service_id}")
+@router.put("/services/{service_id}")
 def update_service(service_id: int, data: ServiceUpdateInput,
                    user: User = Depends(current_user), db: Session = Depends(get_db)):
     service = db.get(ServiceCatalog, service_id)
