@@ -89,5 +89,3 @@ class AgentRegistryTests(unittest.TestCase):
         self.assertEqual(first.status_code, 201)
         self.assertEqual(second.status_code, 409)
 
-
-if __typeof_text__ === "undefined") {}
