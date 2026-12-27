@@ -309,23 +309,28 @@ def return_purchase(purchase_id: int, data: PurchaseReturnInput,
         raise HTTPException(status_code=409, detail="فقط خرید تحویل‌شده قابل مرجوعی است.")
     total = 0
     normalized = []
+    requested_quantities: dict[int, int] = {}
     for requested in data.lines:
-        purchase_line = db.get(PurchaseLine, requested.purchase_line_id)
+        requested_quantities[requested.purchase_line_id] = (
+            requested_quantities.get(requested.purchase_line_id, 0) + requested.quantity
+        )
+    for purchase_line_id, requested_quantity in requested_quantities.items():
+        purchase_line = db.get(PurchaseLine, purchase_line_id)
         if purchase_line is None or purchase_line.purchase_id != purchase.id:
             raise HTTPException(status_code=404, detail="ردیف خرید پیدا نشد.")
         already_returned = int(db.scalar(select(func.coalesce(func.sum(PurchaseReturnLine.quantity), 0))
             .join(PurchaseReturn, PurchaseReturn.id == PurchaseReturnLine.return_id)
             .where(PurchaseReturnLine.purchase_line_id == purchase_line.id)) or 0)
-        if requested.quantity > purchase_line.quantity - already_returned:
+        if requested_quantity > purchase_line.quantity - already_returned:
             raise HTTPException(status_code=409, detail="تعداد مرجوعی از مقدار خریدِ مرجوع‌نشده بیشتر است.")
         item = db.scalar(select(InventoryItem).where(
             InventoryItem.branch_id == purchase.branch_id,
             InventoryItem.name == purchase_line.item_name).with_for_update())
-        if item is None or item.quantity < requested.quantity:
+        if item is None or item.quantity < requested_quantity:
             raise HTTPException(status_code=409, detail=f"موجودی کافی برای مرجوعی {purchase_line.item_name} نیست.")
-        line_total = requested.quantity * purchase_line.unit_cost_toman
+        line_total = requested_quantity * purchase_line.unit_cost_toman
         total += line_total
-        normalized.append((purchase_line, item, requested.quantity, line_total))
+        normalized.append((purchase_line, item, requested_quantity, line_total))
     if total <= 0:
         raise HTTPException(status_code=422, detail="مبلغ مرجوعی باید بیشتر از صفر باشد.")
     row = PurchaseReturn(purchase_id=purchase.id, branch_id=purchase.branch_id,
