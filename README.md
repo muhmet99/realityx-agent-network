@@ -203,3 +203,6 @@ API آیه روز: `GET /v1/daily-ayah` و نیازمند ورود معتبر ا
 
 منبع فنی ساختار داده آیات: مستندات رسمی Quran Foundation برای API آیات و منابع ترجمه:
 https://api-docs.quran.com/docs/content_apis_versioned/4.0.0/verses-by-verse-key/
+
+## اجرای محلی روی گوشی اندرویدی
+راهنمای نصب وابستگی‌ها، ساخت دیتابیس SQLite، تنظیم امن متغیرها، اجرای API فقط روی loopback و اتصال APK در [docs/TERMUX.md](docs/TERMUX.md) قرار دارد. برای اجرای محلی، سرور را روی `127.0.0.1` اجرا کنید؛ پورت را روی شبکه عمومی باز نکنید.
