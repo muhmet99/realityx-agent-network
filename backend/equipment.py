@@ -293,6 +293,8 @@ def consume_repair_part(repair_id: int, data: RepairPartInput,
         total_cost_toman=total, created_by=user.id)
     db.add(row)
     db.flush()
+    if repair.status == "open":
+        repair.status = "in_progress"
     item.quantity -= data.quantity
     if item.quantity == 0:
         item.average_unit_cost_toman = 0
