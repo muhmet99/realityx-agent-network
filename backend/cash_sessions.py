@@ -133,8 +133,16 @@ def open_cash_session(data: OpenSessionInput, user: User = Depends(current_user)
         db.rollback()
         raise HTTPException(status_code=409, detail="برای این شعبه صندوق باز وجود دارد.")
     db.refresh(row)
+    adjustment_type = "none"
+    if opening_difference:
+        if previous is None:
+            adjustment_type = "opening_capital" if opening_difference > 0 else "opening_shortage"
+        else:
+            adjustment_type = "overage" if opening_difference > 0 else "shortage"
     return {"id": row.id, "branch_id": row.branch_id, "status": row.status,
             "opening_balance_toman": row.opening_balance_toman,
+            "opening_adjustment_toman": opening_difference,
+            "opening_adjustment_type": adjustment_type,
             "opened_at": row.opened_at.isoformat()}
 
 
