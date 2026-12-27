@@ -1764,7 +1764,7 @@ private fun AttendancePanel(apiUrl: String, token: String, branchText: String, r
                 Text("درخواست‌های مرخصی در انتظار", fontWeight = FontWeight.SemiBold)
                 for (i in 0 until leaveList.length()) {
                     val leave = leaveList.optJSONObject(i) ?: continue
-                    Text("کارمند: " + leave.optString("user_id") + " • " +
+                    Text("کارمند: " + leave.optString("username", leave.optString("user_id")) + " • " +
                         leave.optString("start_date") + " تا " + leave.optString("end_date") +
                         "\nعلت: " + leave.optString("reason"))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1782,7 +1782,7 @@ private fun AttendancePanel(apiUrl: String, token: String, branchText: String, r
                 Text("برنامه شیفت", fontWeight = FontWeight.SemiBold)
                 for (i in 0 until shiftList.length()) {
                     val shift = shiftList.optJSONObject(i) ?: continue
-                    Text(shift.optString("shift_date") + " • " + shift.optString("starts_at") +
+                    Text(shift.optString("username", "کارمند") + " • " + shift.optString("shift_date") + " • " + shift.optString("starts_at") +
                         " تا " + shift.optString("ends_at") + " • " + shift.optString("note"))
                 }
             }
