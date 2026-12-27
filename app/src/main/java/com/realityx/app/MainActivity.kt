@@ -1752,7 +1752,7 @@ private fun PurchasingPanel(apiUrl: String, token: String, branchText: String, r
                     Text("خرید #" + due.optInt("purchase_id") + " • " + due.optString("supplier_name") +
                         " • " + due.optString("due_date") +
                         (if (due.optBoolean("overdue")) " • سررسید گذشته" else " • نزدیک سررسید") +
-                        " • " + due.optLong("total_toman") + " تومان")
+                        " • مبلغ فاکتور " + due.optLong("total_toman") + " تومان")
                 }
                 Divider()
             }
