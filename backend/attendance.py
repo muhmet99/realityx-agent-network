@@ -371,7 +371,7 @@ class CompensationInput(BaseModel):
 class PayrollCreateInput(BaseModel):
     user_id: str = Field(min_length=1, max_length=36)
     branch_id: int = Field(ge=1, le=9)
-    period: str = Field(pattern=r"^\\d{4}-(0[1-9]|1[0-2])$")
+    period: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
     manual_deduction_toman: int = Field(default=0, ge=0, le=1_000_000_000)
     note: str = Field(default="", max_length=500)
 
@@ -551,7 +551,7 @@ def list_payroll(branch_id: int = Query(ge=1, le=9), period: str | None = None,
     _payroll_manager(user, branch_id, db)
     query = select(PayrollRecord).where(PayrollRecord.branch_id == branch_id)
     if period:
-        if not __import__("re").fullmatch(r"\\d{4}-(0[1-9]|1[0-2])", period):
+        if not __import__("re").fullmatch(r"\d{4}-(0[1-9]|1[0-2])", period):
             raise HTTPException(status_code=422, detail="ماه حقوق نامعتبر است.")
         query = query.where(PayrollRecord.period == period)
     rows = db.scalars(query.order_by(PayrollRecord.period.desc(), PayrollRecord.id.desc()).limit(300)).all()
