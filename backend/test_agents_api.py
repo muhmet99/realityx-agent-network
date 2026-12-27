@@ -101,6 +101,43 @@ class AgentRegistryTests(unittest.TestCase):
             with agents._connect() as db:
                 db.execute("DELETE FROM agent_audit_events WHERE id=?", (event_id,))
 
+    def test_scenario_agent_assignment_requires_active_registry_entry(self):
+        template_scenario = self.client.post("/v1/automation/scenarios", json={
+            "name": "Template assignment",
+            "steps": [{"id": "work", "title": "Work", "agent_id": "coordinator"}],
+        })
+        template_validation = self.client.post(
+            f"/v1/automation/scenarios/{template_scenario.json()['id']}/validate"
+        )
+        self.assertFalse(template_validation.json()["valid"])
+        self.assertIn("not active", " ".join(template_validation.json()["errors"]))
+
+        with patch.dict(os.environ, {"REALITYX_ADMIN_TOKEN": "test-secret"}):
+            created_agent = self.client.post("/v1/agents", json={
+                "id": "runtime-helper", "name": "Runtime Helper", "role": "Testing"
+            }, headers={"X-Realityx-Admin-Token": "test-secret"})
+            self.assertEqual(created_agent.status_code, 201)
+            activated = self.client.put("/v1/agents/runtime-helper/status", json={"status": "active"},
+                headers={"X-Realityx-Admin-Token": "test-secret"})
+            self.assertEqual(activated.status_code, 200)
+
+        scenario = self.client.post("/v1/automation/scenarios", json={
+            "name": "Assigned agent scenario",
+            "steps": [{"id": "work", "title": "Work", "agent_id": "runtime-helper"}],
+        })
+        scenario_id = scenario.json()["id"]
+        validation = self.client.post(f"/v1/automation/scenarios/{scenario_id}/validate")
+        self.assertTrue(validation.json()["valid"], validation.text)
+
+        with patch.dict(os.environ, {"REALITYX_ADMIN_TOKEN": "test-secret"}):
+            disabled = self.client.put("/v1/agents/runtime-helper/status", json={"status": "disabled"},
+                headers={"X-Realityx-Admin-Token": "test-secret"})
+            self.assertEqual(disabled.status_code, 200)
+
+        run = self.client.post("/v1/automation/runs", json={"scenario_id": scenario_id})
+        self.assertEqual(run.status_code, 409)
+        self.assertIn("no longer active", str(run.json()["detail"]))
+
     def test_duplicate_agent_id_returns_conflict(self):
         with patch.dict(os.environ, {"REALITYX_ADMIN_TOKEN": "test-secret"}):
             payload = {"id": "custom-helper", "name": "Custom", "role": "Testing"}
