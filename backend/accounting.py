@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import Date, DateTime, ForeignKey, Integer, String, UniqueConstraint, select, func
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
-from auth import Base, Branch, User, current_user, get_db
+from auth import AuditEvent, Base, Branch, User, current_user, get_db
 
 
 router = APIRouter(prefix="/v1/accounting", tags=["double-entry-accounting"])
@@ -155,6 +155,7 @@ def create_journal(data: JournalInput, user: User = Depends(current_user), db: S
         db.add(JournalLine(entry_id=entry.id, account_code=line.account_code,
                            description=line.description.strip(), debit_toman=line.debit_toman,
                            credit_toman=line.credit_toman))
+    db.add(AuditEvent(actor_user_id=user.id, action="manual_journal_created"))
     db.commit()
     return {"id": entry.id, "branch_id": entry.branch_id, "entry_date": entry.entry_date.isoformat(),
             "description": entry.description, "reference": entry.reference,
