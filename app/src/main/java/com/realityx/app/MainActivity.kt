@@ -71,6 +71,29 @@ private fun String.normalizedDigits(): String = map { ch ->
     }
 }.joinToString("")
 
+private fun LocalDate.toJalaliLabel(): String {
+    val gdm = intArrayOf(0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
+    var gy = year
+    var jy = 0
+    if (gy > 1600) { jy = 979; gy -= 1600 } else { gy -= 621 }
+    val gy2 = if (monthValue > 2) gy + 1 else gy
+    var days = 365 * gy + (gy2 + 3) / 4 - (gy2 + 99) / 100 +
+        (gy2 + 399) / 400 - 80 + dayOfMonth + gdm[monthValue - 1]
+    jy += 33 * (days / 12053)
+    days %= 12053
+    jy += 4 * (days / 1461)
+    days %= 1461
+    if (days > 365) {
+        jy += (days - 1) / 365
+        days = (days - 1) % 365
+    }
+    val jm = if (days < 186) 1 + days / 31 else 7 + (days - 186) / 30
+    val jd = 1 + if (days < 186) days % 31 else (days - 186) % 30
+    return "%04d/%02d/%02d".format(jy, jm, jd).map { ch ->
+        if (ch in '0'..'9') '۰' + (ch - '0') else ch
+    }.joinToString("")
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -949,6 +972,9 @@ private fun HomeDashboard(padding: PaddingValues, serverStatus: String, branches
                     style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Text(if (role == "owner") "نمای تجمیعی عملکرد ۹ شعبه در یک نگاه" else "ابزارهای روزانه و ارتباط سریع با مدیریت",
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("امروز • ${LocalDate.now().toJalaliLabel()}",
+                    color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.labelLarge)
             }
         }
         item {
