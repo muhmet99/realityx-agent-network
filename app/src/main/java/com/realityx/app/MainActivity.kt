@@ -1130,7 +1130,7 @@ private fun OperationsScreen(
                 Text("شعبه مجاز: " + (branches.firstOrNull()?.title ?: branchId))
             }
         }
-        if (role in setOf("owner", "branch_manager", "staff")) {
+        if (role in setOf("owner", "branch_manager", "accountant", "staff")) {
             SalesOrdersPanel(apiUrl, token, branchId, role)
         }
         if (role in setOf("owner", "branch_manager", "accountant")) {
@@ -1287,6 +1287,10 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
             Text("فروش و سفارش‌ها", fontWeight = FontWeight.Bold)
             Text("سفارش ابتدا پیش‌نویس می‌شود؛ با تکمیل و تعیین روش پرداخت، فروش و سند حسابداری ثبت خواهد شد.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (role == "accountant") {
+                Text("دسترسی حسابدار: مشاهده سفارش‌ها، بررسی اسناد و مدیریت تعرفه‌ها؛ ثبت سفارش جدید توسط مدیر یا کارمند انجام می‌شود.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (services.length() > 0) {
                 Text("تعرفه خدمات", fontWeight = FontWeight.SemiBold)
                 for (i in 0 until services.length()) {
@@ -1310,16 +1314,19 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
                         }
                     }
                 }
-            } else if (role in setOf("owner", "branch_manager", "accountant")) {
+            } else if (role in setOf("owner", "branch_manager")) {
                 Text("هنوز تعرفه‌ای ثبت نشده؛ مدیر می‌تواند خدمت را دستی وارد کند.")
                 OutlinedTextField(manualTitle, { manualTitle = it }, label = { Text("عنوان خدمت") },
                     modifier = Modifier.fillMaxWidth(), singleLine = true)
                 OutlinedTextField(manualPrice, { manualPrice = it.normalizedDigits() },
                     label = { Text("قیمت واحد (تومان)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            } else if (role == "accountant") {
+                Text("هنوز تعرفه‌ای برای این شعبه ثبت نشده است؛ از فرم مدیریت تعرفه در پایین استفاده کنید.")
             } else {
                 Text("هنوز تعرفه مصوبی برای این شعبه ثبت نشده است. برای تعریف تعرفه با مدیر تماس بگیرید.",
                     color = MaterialTheme.colorScheme.error)
             }
+            if (role != "accountant") {
             OutlinedTextField(quantity, { quantity = it.normalizedDigits().filter(Char::isDigit) },
                 label = { Text("تعداد") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             Button(enabled = !busy, onClick = { addLine() }, modifier = Modifier.fillMaxWidth()) {
@@ -1345,6 +1352,7 @@ private fun SalesOrdersPanel(apiUrl: String, token: String, branchText: String, 
                 OutlinedButton(enabled = !busy, onClick = {
                     editingOrderId = -1; lines.clear(); description = ""
                 }, modifier = Modifier.fillMaxWidth()) { Text("انصراف از ویرایش") }
+            }
             }
             if (role in setOf("owner", "branch_manager", "accountant")) {
                 Divider()
