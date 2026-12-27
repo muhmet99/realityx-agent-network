@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from automation import router as automation_router, init_automation_store
 from runtime import router as runtime_router, init_run_store
+from agents import router as agents_router, init_agent_store
 
 BASE=Path(__file__).resolve().parent
 DATA=Path(os.getenv("REALITYX_DATA_DIR",str(BASE.parent/"data"))); DATA.mkdir(parents=True,exist_ok=True)
@@ -18,18 +19,12 @@ BY_ID={s["id"]:s for s in SCENARIOS}
 OLLAMA=os.getenv("OLLAMA_BASE_URL","http://localhost:11434").rstrip("/")
 MODEL=os.getenv("OLLAMA_MODEL","qwen2.5:7b")
 N8N=os.getenv("N8N_WEBHOOK_BASE_URL","http://n8n:5678").rstrip("/")
-AGENTS=[
- {"id":"scenario-director","name":"Scenario Director","role":"هدایت سناریو و پیوستگی رویداد","kind":"core","enabled":True},
- {"id":"persona-actor","name":"Persona Actor","role":"بازی نقش طرف مقابل با شخصیت مستقل","kind":"core","enabled":True},
- {"id":"speech-coach","name":"Speech Coach","role":"بازخورد درباره وضوح، ساختار و لحن گفتار","kind":"core","enabled":True},
- {"id":"evaluator","name":"Performance Evaluator","role":"ارزیابی عملکرد و پیشنهاد تمرین","kind":"core","enabled":True},
- {"id":"language-adapter","name":"Language Adapter","role":"تعامل چندزبانه","kind":"core","enabled":True}
-]
-app=FastAPI(title="REALITYX API",version="0.4.0")
+app=FastAPI(title="REALITYX API",version="0.5.0")
 app.include_router(automation_router)
 app.include_router(runtime_router)
+app.include_router(agents_router)
 origins=[x.strip() for x in os.getenv("REALITYX_ALLOWED_ORIGINS","http://localhost:8000").split(",") if x.strip()]
-app.add_middleware(CORSMiddleware,allow_origins=origins,allow_credentials=False,allow_methods=["GET","POST","PUT"],allow_headers=["Content-Type","Idempotency-Key"])
+app.add_middleware(CORSMiddleware,allow_origins=origins,allow_credentials=False,allow_methods=["GET","POST","PUT"],allow_headers=["Content-Type","Idempotency-Key","X-Realityx-Admin-Token"])
 @contextmanager
 def conn():
  c=sqlite3.connect(DB,timeout=15); c.row_factory=sqlite3.Row
@@ -47,6 +42,7 @@ def startup():
   c.execute("CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,scenario_id TEXT NOT NULL,language TEXT NOT NULL,status TEXT NOT NULL,created_at TEXT NOT NULL,transcript TEXT NOT NULL DEFAULT '[]')")
  init_automation_store()
  init_run_store()
+ init_agent_store()
 class SessionIn(BaseModel):
  scenario_id:str
  language:str="fa"
@@ -58,11 +54,9 @@ class TurnIn(BaseModel):
 class OrchestratedTurnIn(TurnIn):
  session_id:str
 @app.get("/health")
-def health(): return {"ok":True,"service":"realityx-api","version":"0.4.0","storage":"sqlite-local","orchestrator":"n8n"}
+def health(): return {"ok":True,"service":"realityx-api","version":"0.5.0","storage":"sqlite-local","orchestrator":"n8n"}
 @app.get("/v1/scenarios")
 def scenarios(): return {"items":SCENARIOS}
-@app.get("/v1/agents")
-def agents(): return {"items":AGENTS,"marketplace":{"status":"planned","installable":False}}
 @app.post("/v1/sessions")
 def create_session(p:SessionIn):
  s=BY_ID.get(p.scenario_id)
