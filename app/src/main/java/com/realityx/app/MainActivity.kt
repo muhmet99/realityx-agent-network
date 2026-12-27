@@ -1044,7 +1044,7 @@ private fun OperationsScreen(
     }
 
     Column(Modifier.fillMaxSize().padding(padding).padding(18.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        ScreenHeading("عملیات روزانه", "ثبت مستقیم فروش، هزینه و گردش صندوق")
+        ScreenHeading("عملیات روزانه", if (role == "staff") "ثبت سفارش با تعرفه مصوب و پیگیری حضور" else "ثبت فروش، هزینه و گردش صندوق")
         if (role in setOf("owner", "branch_manager", "accountant", "warehouse", "technician", "staff")) {
             Text("میزکارهای تخصصی", fontWeight = FontWeight.Bold)
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -1086,8 +1086,8 @@ private fun OperationsScreen(
                     FilterChip(selected = paymentMethod == "card", onClick = { paymentMethod = "card" }, label = { Text("کارت‌خوان") })
                 }
                 Divider()
-                if (role in setOf("owner", "branch_manager", "staff")) {
-                    Text("ثبت فروش", fontWeight = FontWeight.Bold)
+                if (role in setOf("owner", "branch_manager")) {
+                    Text("ثبت فروش مستقیم", fontWeight = FontWeight.Bold)
                     Button(enabled = !busy, onClick = {
                         submit("/v1/sales", JSONObject().put("payment_method", paymentMethod).put("description", description.trim()))
                     }, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "در حال ثبت…" else "ثبت فروش") }
