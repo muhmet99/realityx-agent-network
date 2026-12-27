@@ -177,7 +177,7 @@ class InventoryAdjustmentInput(BaseModel):
     branch_id: int = Field(ge=1, le=9)
     item_name: str = Field(min_length=2, max_length=120)
     unit: str = Field(default="عدد", min_length=1, max_length=24)
-    movement_type: Literal["in", "out"]
+    movement_type: Literal["in", "out", "waste"]
     quantity: int = Field(gt=0, le=1_000_000)
     unit_cost_toman: int | None = Field(default=None, ge=0, le=1_000_000_000)
     description: str = Field(default="", max_length=500)
@@ -1193,13 +1193,16 @@ def adjust_inventory(data: InventoryAdjustmentInput,
     item = db.scalar(select(InventoryItem).where(
         InventoryItem.branch_id == data.branch_id, InventoryItem.name == name).with_for_update())
     if item is None:
-        if data.movement_type == "out":
+        if data.movement_type in {"out", "waste"}:
             raise HTTPException(status_code=409, detail="کالای موردنظر در انبار این شعبه موجود نیست.")
         item = InventoryItem(branch_id=data.branch_id, name=name, unit=data.unit.strip(), quantity=0)
         db.add(item)
         db.flush()
     if item.unit != data.unit.strip():
         raise HTTPException(status_code=409, detail="واحد کالای موجود با واحد درخواستی متفاوت است.")
+    if data.movement_type == "waste" and item.average_unit_cost_toman <= 0:
+        raise HTTPException(status_code=409, detail="برای ثبت ضایعات، بهای میانگین کالا باید مشخص باشد.")
+    unit_cost_before = item.average_unit_cost_toman
     new_quantity = item.quantity + data.quantity if data.movement_type == "in" else item.quantity - data.quantity
     if new_quantity < 0:
         raise HTTPException(status_code=409, detail="موجودی کافی نیست؛ خروجی بیشتر از موجودی مجاز نیست.")
@@ -1215,6 +1218,15 @@ def adjust_inventory(data: InventoryAdjustmentInput,
                                  movement_type=data.movement_type, quantity=data.quantity,
                                  description=data.description.strip())
     db.add(movement)
+    if data.movement_type == "waste":
+        db.flush()
+        waste_value = data.quantity * unit_cost_before
+        post_source_journal(db, branch_id=data.branch_id,
+            entry_date=datetime.now(timezone.utc).astimezone(ZoneInfo("Asia/Tehran")).date(),
+            description="ثبت مالی ضایعات انبار",
+            created_by=user.id, source_key=f"inventory-waste:{movement.id}",
+            lines=[("5200", "هزینه ضایعات انبار", waste_value, 0),
+                   ("1100", "کاهش موجودی کالا", 0, waste_value)])
     db.commit()
     db.refresh(item)
     return {"item_id": item.id, "branch_id": item.branch_id, "name": item.name,
