@@ -567,7 +567,9 @@ def _attendance_manager(user: User, branch_id: int, db: Session):
 @router.get("/attendance/staff")
 def attendance_staff(branch_id: int = Query(ge=1, le=9),
                      user: User = Depends(current_user), db: Session = Depends(get_db)):
-    _attendance_manager(user, branch_id, db)
+    require_branch(user, branch_id, db)
+    if user.role not in {"owner", "branch_manager", "accountant"}:
+        raise HTTPException(status_code=403, detail="فهرست کارکنان برای نقش شما مجاز نیست.")
     rows = db.scalars(select(User).where(User.is_active.is_(True)).order_by(User.username)).all()
     return {"staff": [{"id": employee.id, "username": employee.username,
         "role": employee.role, "branch_ids": [branch.id for branch in employee.branches]}
