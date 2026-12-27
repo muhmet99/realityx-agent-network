@@ -218,6 +218,11 @@ class SaleOrderInput(BaseModel):
     description: str = Field(default="", max_length=500)
 
 
+class SaleOrderUpdateInput(BaseModel):
+    lines: list[OrderLineInput] = Field(min_length=1, max_length=100)
+    description: str = Field(default="", max_length=500)
+
+
 class SaleOrderStatusInput(BaseModel):
     status: Literal["confirmed", "completed", "cancelled"]
     payment_method: Literal["cash", "card"] | None = None
@@ -382,6 +387,73 @@ def get_sale_order(order_id: int, user: User = Depends(current_user),
     if user.role not in {"owner", "branch_manager", "accountant"} and order.created_by != user.id:
         raise HTTPException(status_code=403, detail="دسترسی به این سفارش مجاز نیست.")
     return _order_payload(order, db)
+
+
+@router.put("/orders/{order_id}")
+def edit_sale_order(order_id: int, data: SaleOrderUpdateInput,
+                    user: User = Depends(current_user), db: Session = Depends(get_db)):
+    order = db.scalar(select(SaleOrder).where(SaleOrder.id == order_id).with_for_update())
+    if order is None:
+        raise HTTPException(status_code=404, detail="سفارش پیدا نشد.")
+    require_branch(user, order.branch_id, db)
+    if order.status != "draft":
+        raise HTTPException(status_code=409, detail="فقط سفارش پیش‌نویس قابل ویرایش است.")
+    if user.role not in {"owner", "branch_manager", "accountant"} and order.created_by != user.id:
+        raise HTTPException(status_code=403, detail="ویرایش این سفارش برای شما مجاز نیست.")
+    total = 0
+    normalized = []
+    for line in data.lines:
+        title = (line.title or "").strip()
+        unit_price = line.unit_price_toman
+        service_id = line.service_id
+        if service_id is not None:
+            service = db.get(ServiceCatalog, service_id)
+            if service is None or not service.is_active or (
+                service.branch_id is not None and service.branch_id != order.branch_id
+            ):
+                raise HTTPException(status_code=404, detail="تعرفه خدمت پیدا نشد یا برای این شعبه فعال نیست.")
+            if title and title != service.title:
+                raise HTTPException(status_code=422, detail="عنوان خدمت با تعرفه انتخاب‌شده مطابقت ندارد.")
+            title = service.title
+            if unit_price is None:
+                unit_price = service.price_toman
+        if not title or unit_price is None:
+            raise HTTPException(status_code=422, detail="برای هر ردیف، عنوان خدمت و قیمت واحد لازم است.")
+        line_total = line.quantity * unit_price
+        total += line_total
+        if line_total > 1_000_000_000_000 or total > 1_000_000_000_000:
+            raise HTTPException(status_code=422, detail="مبلغ سفارش از سقف مجاز بیشتر است.")
+        normalized.append((service_id, title, line.quantity, unit_price, line_total))
+    old_lines = db.scalars(select(SaleOrderLine).where(SaleOrderLine.order_id == order.id)).all()
+    for old_line in old_lines:
+        db.delete(old_line)
+    for service_id, title, quantity, unit_price, line_total in normalized:
+        db.add(SaleOrderLine(order_id=order.id, service_id=service_id, title=title,
+            quantity=quantity, unit_price_toman=unit_price, line_total_toman=line_total))
+    order.total_toman = total
+    order.description = data.description.strip()
+    order.updated_at = datetime.now(timezone.utc)
+    db.add(AuditEvent(actor_user_id=user.id, action="sale_order_edited"))
+    db.commit()
+    db.refresh(order)
+    return _order_payload(order, db)
+
+
+@router.get("/orders/{order_id}/receipt")
+def sale_order_receipt(order_id: int, user: User = Depends(current_user),
+                       db: Session = Depends(get_db)):
+    order = db.get(SaleOrder, order_id)
+    if order is None:
+        raise HTTPException(status_code=404, detail="سفارش پیدا نشد.")
+    require_branch(user, order.branch_id, db)
+    if user.role not in {"owner", "branch_manager", "accountant"} and order.created_by != user.id:
+        raise HTTPException(status_code=403, detail="دسترسی به رسید این سفارش مجاز نیست.")
+    branch = db.get(Branch, order.branch_id)
+    return {"receipt_number": f"MH-{order.branch_id:02d}-{order.id:08d}",
+        "branch_name": branch.name if branch else "",
+        "order": _order_payload(order, db),
+        "issued_at": datetime.now(timezone.utc).isoformat(),
+        "payment_status": "پرداخت‌شده" if order.status == "completed" else "پرداخت‌نشده"}
 
 
 @router.patch("/orders/{order_id}")
