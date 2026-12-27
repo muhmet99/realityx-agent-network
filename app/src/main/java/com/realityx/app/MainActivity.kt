@@ -1519,6 +1519,7 @@ private fun AttendancePanel(apiUrl: String, token: String, branchText: String, r
     var longitude by remember { mutableStateOf("") }
     var radius by remember { mutableStateOf("150") }
     var history by remember { mutableStateOf(org.json.JSONArray()) }
+    var shiftList by remember { mutableStateOf(org.json.JSONArray()) }
     var staffList by remember { mutableStateOf(org.json.JSONArray()) }
     var leaveList by remember { mutableStateOf(org.json.JSONArray()) }
     var selectedStaffId by remember { mutableStateOf("") }
@@ -1546,13 +1547,18 @@ private fun AttendancePanel(apiUrl: String, token: String, branchText: String, r
         if (branch == null || branch !in 1..9) return
         scope.launch {
             try {
-                history = withContext(Dispatchers.IO) {
+                val result = withContext(Dispatchers.IO) {
                     val endpoint = if (role in setOf("owner", "branch_manager"))
                         "/v1/attendance/summary?branch_id=" + branch
                     else "/v1/attendance/me?branch_id=" + branch
-                    apiRequest(apiUrl, endpoint, accessToken = token)
+                    val events = apiRequest(apiUrl, endpoint, accessToken = token)
                         .optJSONArray("events") ?: org.json.JSONArray()
+                    val shifts = apiRequest(apiUrl, "/v1/attendance/shifts?branch_id=" + branch,
+                        accessToken = token).optJSONArray("shifts") ?: org.json.JSONArray()
+                    events to shifts
                 }
+                history = result.first
+                shiftList = result.second
             } catch (e: Exception) { message = e.message ?: "دریافت سابقه حضور ناموفق بود." }
         }
     }
@@ -1770,6 +1776,15 @@ private fun AttendancePanel(apiUrl: String, token: String, branchText: String, r
                 }
                 OutlinedButton(enabled = !busy, onClick = { refreshWorkforce() },
                     modifier = Modifier.fillMaxWidth()) { Text("به‌روزرسانی شیفت و مرخصی") }
+            }
+            if (shiftList.length() > 0) {
+                Divider()
+                Text("برنامه شیفت", fontWeight = FontWeight.SemiBold)
+                for (i in 0 until shiftList.length()) {
+                    val shift = shiftList.optJSONObject(i) ?: continue
+                    Text(shift.optString("shift_date") + " • " + shift.optString("starts_at") +
+                        " تا " + shift.optString("ends_at") + " • " + shift.optString("note"))
+                }
             }
             Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
             for (i in 0 until history.length()) {
