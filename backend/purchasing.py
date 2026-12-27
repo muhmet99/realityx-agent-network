@@ -213,6 +213,8 @@ def pay_supplier(supplier_id: int, data: SupplierPaymentInput,
         raise HTTPException(status_code=409, detail="مبلغ پرداخت از بدهی ثبت‌شده به تأمین‌کننده بیشتر است.")
     if balance <= 0:
         raise HTTPException(status_code=409, detail="برای این تأمین‌کننده بدهی قابل پرداختی ثبت نشده است.")
+    if data.payment_method == "cash" and data.amount_toman > current_cash_on_hand(data.branch_id, db):
+        raise HTTPException(status_code=409, detail="موجودی نقدی صندوق برای این تسویه کافی نیست.")
     row = SupplierPayment(branch_id=data.branch_id, supplier_id=supplier_id,
                           created_by=user.id, amount_toman=data.amount_toman,
                           payment_method=data.payment_method, memo=data.memo.strip())
