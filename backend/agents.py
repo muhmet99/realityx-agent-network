@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Header, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 DATA_DIR = Path(os.getenv("REALITYX_DATA_DIR", str(Path(__file__).resolve().parent.parent / "data")))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -109,18 +109,15 @@ class AgentCreate(BaseModel):
     max_model_calls: int = Field(default=10, ge=0, le=1000)
     requires_approval_for_external_actions: bool = True
 
-    @staticmethod
-    def validate_tool_ids(value: list[str]) -> list[str]:
+    @field_validator("tool_allowlist")
+    @classmethod
+    def validate_tool_ids(cls, value: list[str]) -> list[str]:
         unknown = sorted(set(value) - ALLOWED_TOOL_IDS)
         if unknown:
             raise ValueError(f"Unsupported tool identifiers: {', '.join(unknown)}")
         if len(value) != len(set(value)):
             raise ValueError("tool_allowlist must not contain duplicates")
         return value
-
-    from pydantic import field_validator
-
-    _validate_tools = field_validator("tool_allowlist") (validate_tool_ids)
 
 
 class AgentStatusUpdate(BaseModel):
@@ -173,7 +170,7 @@ def get_agent(agent_id: str):
 @router.post("", status_code=201)
 def create_agent(payload: AgentCreate, x_realityx_admin_token: str | None = Header(default=None)):
     _admin_guard(x_realityx_admin_token)
-    tools = AgentCreate.validate_tool_ids(payload.tool_allowlist)
+    tools = payload.tool_allowlist
     now = _now()
     with _connect() as db:
         try:
