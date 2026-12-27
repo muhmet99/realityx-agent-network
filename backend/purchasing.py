@@ -7,6 +7,8 @@ from sqlalchemy import DateTime, ForeignKey, Integer, String, select
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from auth import Base, User, current_user, get_db
+from accounting import post_source_journal
+from zoneinfo import ZoneInfo
 from business import InventoryItem, InventoryMovement, require_branch
 
 router = APIRouter(prefix="/v1", tags=["purchasing"])
@@ -194,6 +196,14 @@ def receive_purchase(purchase_id: int, user: User = Depends(current_user), db: S
                                  description=f"دریافت خرید شماره {purchase.id}"))
     purchase.status = "received"
     purchase.received_at = datetime.now(timezone.utc)
+    if purchase.total_toman > 0:
+        journal_date = purchase.received_at.astimezone(ZoneInfo("Asia/Tehran")).date()
+        post_source_journal(db, branch_id=purchase.branch_id, entry_date=journal_date,
+            description=f"ثبت خودکار خرید شماره {purchase.id}", created_by=user.id,
+            source_key=f"purchase:{purchase.id}", lines=[
+                ("1100", "افزایش موجودی کالا", purchase.total_toman, 0),
+                ("2000", "بدهی به تأمین‌کننده", 0, purchase.total_toman),
+            ])
     db.commit()
     return {"id": purchase.id, "status": purchase.status,
             "total_toman": purchase.total_toman, "received_at": purchase.received_at.isoformat()}
