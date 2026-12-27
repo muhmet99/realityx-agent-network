@@ -452,6 +452,8 @@ def review_leave(leave_id: int, data: LeaveReviewInput,
     if row is None:
         raise HTTPException(status_code=404, detail="درخواست مرخصی پیدا نشد.")
     _attendance_manager(user, row.branch_id, db)
+    if row.user_id == user.id and user.role != "owner":
+        raise HTTPException(status_code=403, detail="مدیر شعبه نمی‌تواند درخواست مرخصی خودش را تأیید کند.")
     if row.status != "pending":
         raise HTTPException(status_code=409, detail="این درخواست قبلاً بررسی شده است.")
     row.status = data.status
