@@ -208,7 +208,7 @@ def upload_message_attachment(message_id: int, data: MessageAttachmentInput,
     allowed_types = {"application/pdf", "image/jpeg", "image/png", "text/plain"}
     if data.mime_type.lower() not in allowed_types:
         raise HTTPException(status_code=415, detail="فقط PDF، تصویر JPG/PNG و فایل متنی مجاز است.")
-    filename = data.filename.replace("\\\\", "/").split("/")[-1].strip()
+    filename = data.filename.replace("\\", "/").split("/")[-1].strip()
     if not filename or filename in {".", ".."}:
         raise HTTPException(status_code=422, detail="نام فایل معتبر نیست.")
     try:
@@ -217,6 +217,14 @@ def upload_message_attachment(message_id: int, data: MessageAttachmentInput,
         raise HTTPException(status_code=422, detail="محتوای فایل معتبر نیست.")
     if not content or len(content) > 5 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="حجم فایل باید بین ۱ بایت تا ۵ مگابایت باشد.")
+    valid_signature = (
+        (data.mime_type == "application/pdf" and content.startswith(b"%PDF-")) or
+        (data.mime_type == "image/jpeg" and content.startswith(b"\\xff\\xd8\\xff")) or
+        (data.mime_type == "image/png" and content.startswith(b"\\x89PNG\\r\\n\\x1a\\n")) or
+        (data.mime_type == "text/plain" and b"\\x00" not in content)
+    )
+    if not valid_signature:
+        raise HTTPException(status_code=415, detail="محتوای فایل با نوع اعلام‌شده سازگار نیست.")
     row = StaffMessageAttachment(message_id=message.id, filename=filename,
         mime_type=data.mime_type.lower(), size_bytes=len(content),
         content=content, uploaded_by=user.id)
