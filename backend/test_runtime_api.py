@@ -199,5 +199,49 @@ class RuntimeApiTests(unittest.TestCase):
         self.assertNotEqual(heartbeat.json()["lease_expires_at"], claim["lease_expires_at"])
 
 
+
+    def test_worker_step_reporting_enforces_dependencies_and_finishes_run(self):
+        os.environ["REALITYX_WORKER_TOKEN"] = "server-secret-token"
+        created = self.client.post("/v1/automation/scenarios", json={
+            "name": "Two step execution report",
+            "steps": [
+                {"id": "first", "title": "First"},
+                {"id": "second", "title": "Second", "depends_on": ["first"]},
+            ],
+        }).json()
+        scenario_id = created["id"]
+        self.client.post(f"/v1/automation/scenarios/{scenario_id}/validate")
+        run = self.client.post("/v1/automation/runs", json={"scenario_id": scenario_id}).json()
+        headers = {"X-Realityx-Worker-Token": "server-secret-token"}
+        claim = self.client.post("/v1/automation/runs/worker/claim", json={"worker_id": "worker-a"}, headers=headers).json()
+        lease = {"worker_id": "worker-a", "lease_token": claim["lease_token"]}
+        second_start = self.client.post(
+            f"/v1/automation/runs/worker/{run['id']}/steps/second/report",
+            json={**lease, "status": "running"}, headers=headers,
+        )
+        self.assertEqual(second_start.status_code, 409)
+        first_start = self.client.post(
+            f"/v1/automation/runs/worker/{run['id']}/steps/first/report",
+            json={**lease, "status": "running"}, headers=headers,
+        )
+        self.assertEqual(first_start.status_code, 200, first_start.text)
+        first_done = self.client.post(
+            f"/v1/automation/runs/worker/{run['id']}/steps/first/report",
+            json={**lease, "status": "succeeded", "output": {"ok": True}}, headers=headers,
+        )
+        self.assertEqual(first_done.status_code, 200, first_done.text)
+        second_start = self.client.post(
+            f"/v1/automation/runs/worker/{run['id']}/steps/second/report",
+            json={**lease, "status": "running"}, headers=headers,
+        )
+        self.assertEqual(second_start.status_code, 200, second_start.text)
+        second_done = self.client.post(
+            f"/v1/automation/runs/worker/{run['id']}/steps/second/report",
+            json={**lease, "status": "succeeded", "output": {"complete": True}}, headers=headers,
+        )
+        self.assertEqual(second_done.status_code, 200, second_done.text)
+        self.assertEqual(second_done.json()["status"], "succeeded")
+
+
 if __name__ == "__main__":
     unittest.main()
