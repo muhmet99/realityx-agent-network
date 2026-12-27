@@ -8,7 +8,7 @@ from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, select, fun
 from sqlalchemy.orm import Mapped, Session, mapped_column
 from sqlalchemy.exc import IntegrityError
 
-from auth import Base, User, current_user, get_db
+from auth import AuditEvent, Base, User, current_user, get_db
 from business import Branch, Sale, Expense, CashMovement, current_cash_on_hand, require_branch
 from accounting import post_source_journal
 
@@ -73,16 +73,36 @@ def open_cash_session(data: OpenSessionInput, user: User = Depends(current_user)
     previous = db.scalar(select(CashSession).where(
         CashSession.branch_id == data.branch_id, CashSession.status == "closed")
         .order_by(CashSession.closed_at.desc()).limit(1))
-    if previous is not None and data.opening_balance_toman != int(previous.counted_balance_toman or 0):
-        raise HTTPException(status_code=409, detail={
-            "message": "موجودی آغازین باید با موجودی شمارش‌شده پایان شیفت قبل برابر باشد.",
-            "previous_counted_balance_toman": int(previous.counted_balance_toman or 0),
-        })
+    previous_counted = int(previous.counted_balance_toman or 0) if previous is not None else 0
+    opening_difference = data.opening_balance_toman - previous_counted if previous is not None else 0
     prior_cash_before_open = current_cash_on_hand(data.branch_id, db) if previous is None else 0
     row = CashSession(branch_id=data.branch_id, opened_by=user.id,
                       opening_balance_toman=data.opening_balance_toman)
     db.add(row)
     db.flush()
+    if previous is not None and opening_difference:
+        stamp = row.opened_at or datetime.now(timezone.utc)
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        if opening_difference > 0:
+            journal_lines = [
+                ("1000", "مازاد وجه نقد هنگام افتتاح شیفت", opening_difference, 0),
+                ("4200", "درآمد مازاد صندوق", 0, opening_difference),
+            ]
+            memo = "مازاد افتتاحیه بین دو شیفت"
+        else:
+            shortage = abs(opening_difference)
+            journal_lines = [
+                ("5300", "کسری نقدی بین دو شیفت", shortage, 0),
+                ("1000", "تعدیل وجه نقد افتتاحیه", 0, shortage),
+            ]
+            memo = "کسری افتتاحیه بین دو شیفت"
+        post_source_journal(db, branch_id=row.branch_id,
+            entry_date=stamp.astimezone(ZoneInfo("Asia/Tehran")).date(),
+            description=f"{memo} شعبه #{row.branch_id}",
+            created_by=user.id, source_key=f"cash-session-open:{row.id}",
+            lines=journal_lines)
+        db.add(AuditEvent(actor_user_id=user.id, action="cash_session_opening_variance"))
     if previous is None:
         opening_difference = data.opening_balance_toman - prior_cash_before_open
         if opening_difference:
