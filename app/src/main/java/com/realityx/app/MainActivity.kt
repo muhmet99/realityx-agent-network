@@ -1168,15 +1168,19 @@ private fun OperationsScreen(
                 if (role in setOf("owner", "branch_manager", "technician")) {
                     FilterChip(selected = advancedModule == "equipment", onClick = { advancedModule = "equipment" }, label = { Text("دستگاه و تعمیرات") })
                 }
-                if (role in setOf("owner", "branch_manager", "staff", "technician")) {
+                if (role in setOf("owner", "branch_manager", "staff", "technician", "accountant")) {
                     FilterChip(selected = advancedModule == "attendance", onClick = { advancedModule = "attendance" }, label = { Text("حضور و غیاب") })
+                }
+                if (role in setOf("owner", "accountant")) {
+                    FilterChip(selected = advancedModule == "payroll", onClick = { advancedModule = "payroll" }, label = { Text("حقوق و دستمزد") })
                 }
             }
             when (advancedModule) {
                 "cash" -> if (role in setOf("owner", "branch_manager", "accountant")) CashSessionPanel(apiUrl, token, branchId)
                 "purchase" -> if (role in setOf("owner", "branch_manager", "accountant", "warehouse")) PurchasingPanel(apiUrl, token, branchId, role)
                 "equipment" -> if (role in setOf("owner", "branch_manager", "technician")) EquipmentPanel(apiUrl, token, branchId, role)
-                "attendance" -> if (role in setOf("owner", "branch_manager", "staff", "technician")) AttendancePanel(apiUrl, token, branchId, role)
+                "attendance" -> if (role in setOf("owner", "branch_manager", "staff", "technician", "accountant")) AttendancePanel(apiUrl, token, branchId, role)
+                "payroll" -> if (role in setOf("owner", "accountant")) PayrollPanel(apiUrl, token, branchId)
             }
         }
         if (role in setOf("owner", "branch_manager", "warehouse")) {
@@ -2652,6 +2656,192 @@ private fun AttendancePanel(apiUrl: String, token: String, branchText: String, r
                     " • " + item.optString("server_time") + " • فاصله: " +
                     item.optDouble("distance_m").toInt() + " متر")
             }
+        }
+    }
+}
+
+@Composable
+private fun PayrollPanel(apiUrl: String, token: String, branchText: String) {
+    val scope = rememberCoroutineScope()
+    val branch = branchText.normalizedDigits().toIntOrNull()
+    var staff by remember { mutableStateOf(org.json.JSONArray()) }
+    var selectedUser by remember { mutableStateOf("") }
+    var selectedName by remember { mutableStateOf("") }
+    var baseSalary by remember { mutableStateOf("") }
+    var allowance by remember { mutableStateOf("0") }
+    var overtimeRate by remember { mutableStateOf("0") }
+    var lateRate by remember { mutableStateOf("0") }
+    var manualDeduction by remember { mutableStateOf("0") }
+    var period by remember { mutableStateOf(LocalDate.now().toString().take(7)) }
+    var note by remember { mutableStateOf("") }
+    var payrollRows by remember { mutableStateOf(org.json.JSONArray()) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("حقوق کارکنان فقط برای مالک و حسابدار قابل مشاهده است.") }
+
+    fun refresh() {
+        if (branch == null) return
+        scope.launch {
+            busy = true
+            try {
+                val data = withContext(Dispatchers.IO) {
+                    val employees = apiRequest(apiUrl, "/v1/attendance/staff?branch_id=$branch", accessToken = token)
+                    val records = apiRequest(apiUrl, "/v1/payroll?branch_id=$branch", accessToken = token)
+                    val compensation = apiRequest(apiUrl, "/v1/payroll/compensation?branch_id=$branch", accessToken = token)
+                    Triple(employees, records, compensation)
+                }
+                staff = data.first.optJSONArray("staff") ?: org.json.JSONArray()
+                payrollRows = data.second.optJSONArray("payroll") ?: org.json.JSONArray()
+                val profiles = data.third.optJSONArray("compensation") ?: org.json.JSONArray()
+                if (selectedUser.isBlank() && staff.length() > 0) {
+                    val first = staff.optJSONObject(0) ?: JSONObject()
+                    selectedUser = first.optString("id")
+                    selectedName = first.optString("username")
+                }
+                for (i in 0 until profiles.length()) {
+                    val profile = profiles.optJSONObject(i) ?: continue
+                    if (profile.optString("user_id") == selectedUser) {
+                        baseSalary = profile.optLong("monthly_base_toman").toString()
+                        allowance = profile.optLong("fixed_allowance_toman").toString()
+                        overtimeRate = profile.optLong("overtime_hourly_toman").toString()
+                        lateRate = profile.optLong("late_hourly_deduction_toman").toString()
+                        break
+                    }
+                }
+                message = "اطلاعات کارکنان و فیش‌های حقوقی به‌روز شد."
+            } catch (e: Exception) { message = e.message ?: "دریافت اطلاعات حقوق ناموفق بود." }
+            finally { busy = false }
+        }
+    }
+
+    fun saveCompensation() {
+        val b = branch
+        val base = baseSalary.normalizedDigits().replace(",", "").toLongOrNull()
+        val fixed = allowance.normalizedDigits().replace(",", "").toLongOrNull()
+        val over = overtimeRate.normalizedDigits().replace(",", "").toLongOrNull()
+        val late = lateRate.normalizedDigits().replace(",", "").toLongOrNull()
+        if (b == null || selectedUser.isBlank() || base == null || fixed == null || over == null || late == null ||
+            listOf(base, fixed, over, late).any { it < 0 }) {
+            message = "مبالغ حقوق و نرخ‌ها باید عدد صحیح و غیرمنفی باشند."
+            return
+        }
+        scope.launch {
+            busy = true
+            try {
+                withContext(Dispatchers.IO) {
+                    apiRequest(apiUrl, "/v1/payroll/compensation", "PUT", token,
+                        JSONObject().put("user_id", selectedUser).put("branch_id", b)
+                            .put("monthly_base_toman", base).put("fixed_allowance_toman", fixed)
+                            .put("overtime_hourly_toman", over).put("late_hourly_deduction_toman", late))
+                }
+                message = "قرارداد مالی کارمند ذخیره شد."
+                refresh()
+            } catch (e: Exception) { message = e.message ?: "ذخیره حقوق پایه ناموفق بود." }
+            finally { busy = false }
+        }
+    }
+
+    fun generate() {
+        val b = branch
+        val deduction = manualDeduction.normalizedDigits().replace(",", "").toLongOrNull()
+        if (b == null || selectedUser.isBlank() || !Regex("\\d{4}-(0[1-9]|1[0-2])").matches(period) ||
+            deduction == null || deduction < 0) {
+            message = "کارمند، ماه حقوق و کسورات را درست وارد کنید."
+            return
+        }
+        scope.launch {
+            busy = true
+            try {
+                withContext(Dispatchers.IO) {
+                    apiRequest(apiUrl, "/v1/payroll/generate", "POST", token,
+                        JSONObject().put("user_id", selectedUser).put("branch_id", b)
+                            .put("period", period).put("manual_deduction_toman", deduction)
+                            .put("note", note.trim()))
+                }
+                message = "فیش حقوقی ساخته شد؛ برای جلوگیری از پرداخت تکراری، فیش موجود دوباره ساخته نمی‌شود."
+                refresh()
+            } catch (e: Exception) { message = e.message ?: "ساخت فیش حقوقی ناموفق بود." }
+            finally { busy = false }
+        }
+    }
+
+    LaunchedEffect(branchText, token) { refresh() }
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Text("حقوق و دستمزد کارکنان", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text("محاسبه حقوق پایه، مزایا، اضافه‌کاری و کسر تأخیر بر اساس حضور ثبت‌شده",
+                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            if (staff.length() == 0) Text("کارمند فعالی برای این شعبه یافت نشد.")
+            for (i in 0 until staff.length()) {
+                val employee = staff.optJSONObject(i) ?: continue
+                val id = employee.optString("id")
+                OutlinedButton(enabled = !busy, onClick = {
+                    selectedUser = id
+                    selectedName = employee.optString("username")
+                    baseSalary = ""; allowance = "0"; overtimeRate = "0"; lateRate = "0"
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text((if (selectedUser == id) "✓ " else "") + employee.optString("username") +
+                        " • " + employee.optString("role"))
+                }
+            }
+            if (selectedUser.isNotBlank()) {
+                Text("تنظیم قرارداد: $selectedName", fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(baseSalary, { baseSalary = it.normalizedDigits() },
+                    label = { Text("حقوق پایه ماهانه (تومان)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(allowance, { allowance = it.normalizedDigits() },
+                    label = { Text("مزایای ثابت ماهانه (تومان)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(overtimeRate, { overtimeRate = it.normalizedDigits() },
+                    label = { Text("نرخ هر ساعت اضافه‌کاری (تومان)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(lateRate, { lateRate = it.normalizedDigits() },
+                    label = { Text("کسر هر ساعت تأخیر (تومان)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                Button(enabled = !busy, onClick = { saveCompensation() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("ذخیره حقوق و نرخ‌های کارمند")
+                }
+                Divider()
+                Text("صدور فیش حقوقی", fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(period, { period = it.normalizedDigits() },
+                    label = { Text("ماه حقوق (YYYY-MM)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(manualDeduction, { manualDeduction = it.normalizedDigits() },
+                    label = { Text("سایر کسورات (تومان)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(note, { note = it }, label = { Text("توضیحات فیش") },
+                    modifier = Modifier.fillMaxWidth(), minLines = 2)
+                Button(enabled = !busy, onClick = { generate() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("محاسبه و صدور فیش حقوقی")
+                }
+            }
+            Divider()
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("فیش‌های ثبت‌شده", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                TextButton(enabled = !busy, onClick = { refresh() }) { Text("به‌روزرسانی") }
+            }
+            for (i in 0 until payrollRows.length()) {
+                val row = payrollRows.optJSONObject(i) ?: continue
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                    Column(Modifier.fillMaxWidth().padding(11.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(row.optString("username") + " • " + row.optString("period"), fontWeight = FontWeight.Bold)
+                        Text("خالص پرداختی: " + row.optLong("net_payable_toman") + " تومان")
+                        Text("اضافه‌کاری: " + row.optInt("overtime_minutes") + " دقیقه • تأخیر: " +
+                            row.optInt("late_minutes") + " دقیقه")
+                        Text(if (row.optString("status") == "paid") "پرداخت‌شده" else "در انتظار پرداخت")
+                        if (row.optString("status") != "paid") {
+                            OutlinedButton(enabled = !busy, onClick = {
+                                scope.launch {
+                                    busy = true
+                                    try {
+                                        withContext(Dispatchers.IO) {
+                                            apiRequest(apiUrl, "/v1/payroll/${row.optInt("id")}/paid", "POST", token, JSONObject())
+                                        }
+                                        message = "پرداخت فیش ثبت شد."
+                                        refresh()
+                                    } catch (e: Exception) { message = e.message ?: "ثبت پرداخت ناموفق بود." }
+                                    finally { busy = false }
+                                }
+                            }, modifier = Modifier.fillMaxWidth()) { Text("ثبت پرداخت حقوق") }
+                        }
+                    }
+                }
+            }
+            Text(message, color = if (message.contains("موفق") || message.contains("ذخیره") || message.contains("ساخته شد"))
+                MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
