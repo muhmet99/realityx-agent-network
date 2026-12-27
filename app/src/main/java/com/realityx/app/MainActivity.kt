@@ -293,6 +293,7 @@ private fun createPayrollPdf(row: JSONObject): ByteArray {
         "",
         "مبلغ خالص قابل پرداخت: ${row.optLong("net_payable_toman")} تومان",
         "وضعیت: " + if (row.optString("status") == "paid") "پرداخت‌شده" else "در انتظار پرداخت",
+        "روش پرداخت: " + when (row.optString("payment_method")) { "cash" -> "نقدی"; "card" -> "کارت/بانک"; else -> "ثبت نشده" },
         "",
         "توضیحات: ${row.optString("note")}",
         "",
