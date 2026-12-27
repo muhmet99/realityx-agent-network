@@ -10,16 +10,20 @@ The target is a prompt-driven general-purpose automation platform hosted initial
 - [x] Two simulation-specific n8n workflow exports.
 - [x] General platform architecture and initial product contracts.
 - [x] Android phone-host constraints and staged deployment documented.
+- [x] Generic versioned scenario-definition API with history, graph validation and export.
+- [x] Basic unit tests for scenario graph validation and high-risk approval policy.
 - [ ] Termux/PRoot installation verified on the user's device.
 - [ ] n8n npm 2.x compatibility verified on ARM64.
 - [ ] API ↔ n8n end-to-end execution verified on the phone.
+- [ ] CI result verified for the latest commits.
 
 ## Phase 1 — Architecture and phone-host feasibility
 - [x] Define component ownership and request lifecycle.
 - [x] Define generic versioned Scenario Specification direction.
 - [x] Define agent package lifecycle and n8n integration pattern.
 - [x] Document Android/Termux/PRoot deployment boundaries.
-- [ ] Record device ABI, RAM and free storage.
+- [x] Add read-only Android preflight diagnostic script.
+- [ ] Record device ABI, RAM and free storage from the user's phone.
 - [ ] Prove Node.js and pinned n8n 2.x installation on exact device.
 - [ ] Verify reboot/background survival and resource profile.
 
@@ -32,11 +36,14 @@ The target is a prompt-driven general-purpose automation platform hosted initial
 - [ ] Add device backup/export and restore guidance.
 
 ## Phase 3 — Application data model
-- [ ] Add generic scenario, scenario-version, agent, run, step, approval and audit entities.
+- [x] Add versioned generic scenario definitions and immutable version history.
+- [x] Add schema constraints, dependency graph validation and export.
+- [x] Enforce human approval for high/critical risk definitions.
+- [ ] Add agent, run, step, approval and audit entities.
 - [ ] Add storage adapter: SQLite first, PostgreSQL target later.
 - [ ] Add user/project authorization model before enabling remote access.
 - [ ] Add health/readiness endpoints and structured logging.
-- [ ] Add automated unit, API and integration tests.
+- [ ] Expand automated unit, API and integration tests.
 
 ## Phase 4 — n8n orchestration foundation
 - [ ] Verify pinned n8n 2.x runtime on ARM64.
@@ -58,7 +65,7 @@ The target is a prompt-driven general-purpose automation platform hosted initial
 - [ ] Validate schemas, dependencies, permissions, budgets and acceptance criteria.
 - [ ] Ask users only for blocking ambiguities.
 - [ ] Generate or select reusable n8n workflows from approved specifications.
-- [ ] Add scenario editing, cloning, import/export and execution preview.
+- [ ] Add scenario editing, cloning, import and execution preview.
 - [ ] Retain existing simulation scenarios as sample templates.
 
 ## Phase 7 — Reliable automation and memory
