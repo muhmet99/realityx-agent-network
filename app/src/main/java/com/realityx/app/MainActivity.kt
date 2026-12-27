@@ -2204,6 +2204,7 @@ private fun EquipmentPanel(apiUrl: String, token: String, branchText: String, ro
     var inventoryParts by remember { mutableStateOf(org.json.JSONArray()) }
     var selectedPartId by remember { mutableStateOf(-1) }
     var partQuantity by remember { mutableStateOf("1") }
+    var partReturnQuantity by remember { mutableStateOf("1") }
     var maintenancePlan by remember { mutableStateOf(JSONObject()) }
     var maintenanceRecords by remember { mutableStateOf(org.json.JSONArray()) }
     var maintenanceDueList by remember { mutableStateOf(org.json.JSONArray()) }
@@ -2416,8 +2417,33 @@ private fun EquipmentPanel(apiUrl: String, token: String, branchText: String, ro
                     val usedParts = selectedRepairRow.optJSONArray("parts") ?: org.json.JSONArray()
                     for (i in 0 until usedParts.length()) {
                         val part = usedParts.optJSONObject(i) ?: continue
-                        Text(part.optString("item_name") + " • " + part.optInt("quantity") +
-                            " " + part.optString("unit", "عدد") + " • " + part.optLong("total_cost_toman") + " تومان")
+                        Text(part.optString("item_name") + " • مصرف " + part.optInt("quantity") +
+                            " " + part.optString("unit", "عدد") + " • برگشتی " +
+                            part.optInt("returned_quantity") + " • مانده نزد تعمیرکار " +
+                            part.optInt("remaining_quantity") + " • " + part.optLong("total_cost_toman") + " تومان")
+                        if (part.optInt("remaining_quantity") > 0) {
+                            OutlinedTextField(partReturnQuantity,
+                                { partReturnQuantity = it.normalizedDigits().filter(Char::isDigit) },
+                                label = { Text("تعداد برگشت همین قطعه") },
+                                modifier = Modifier.fillMaxWidth(), singleLine = true)
+                            OutlinedButton(enabled = !busy && (partReturnQuantity.toIntOrNull() ?: 0) in 1..part.optInt("remaining_quantity"),
+                                onClick = {
+                                    scope.launch {
+                                        busy = true
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                apiRequest(apiUrl, "/v1/repairs/$selectedRepair/parts/${part.optInt("id")}/return",
+                                                    "POST", token, JSONObject().put("quantity", partReturnQuantity.toInt()))
+                                            }
+                                            partReturnQuantity = "1"
+                                            message = "برگشت قطعه ثبت شد؛ موجودی انبار و سند حسابداری اصلاح شد."
+                                            loadRepairs(selectedDevice)
+                                            refresh()
+                                        } catch (e: Exception) { message = e.message ?: "برگشت قطعه ناموفق بود." }
+                                        finally { busy = false }
+                                    }
+                                }, modifier = Modifier.fillMaxWidth()) { Text("ثبت برگشت قطعه به انبار") }
+                        }
                     }
                 }
                 if (selectedRepairRow != null &&
