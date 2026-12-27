@@ -46,6 +46,9 @@ def test_financial_export_cash_reconciliation_repairs_and_attendance():
             "description": "فروش کارت آزمون",
         }).status_code == 201
 
+        assert client.post("/v1/assistant/commands/preview", headers=staff_headers, json={
+            "branch_id": 1, "command_text": "فروش ۲۵۰ هزار تومان نقدی شعبه ۱",
+        }).status_code == 403
         preview = client.post("/v1/assistant/commands/preview", headers=owner_headers, json={
             "branch_id": 1, "command_text": "فروش ۲۵۰ هزار تومان نقدی شعبه ۱",
         })
