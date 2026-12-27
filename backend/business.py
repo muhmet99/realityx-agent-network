@@ -225,6 +225,13 @@ class ServiceInput(BaseModel):
     price_toman: int = Field(ge=0, le=1_000_000_000_000)
 
 
+class ServiceUpdateInput(BaseModel):
+    title: str = Field(min_length=2, max_length=120)
+    unit: str = Field(min_length=1, max_length=24)
+    price_toman: int = Field(ge=0, le=1_000_000_000_000)
+    is_active: bool = True
+
+
 class OrderLineInput(BaseModel):
     service_id: int | None = None
     title: str | None = Field(default=None, min_length=2, max_length=120)
@@ -480,6 +487,31 @@ def create_service(data: ServiceInput, user: User = Depends(current_user),
     db.refresh(row)
     return {"id": row.id, "branch_id": row.branch_id, "title": row.title,
         "unit": row.unit, "price_toman": row.price_toman}
+
+
+@router.patch("/services/{service_id}")
+def update_service(service_id: int, data: ServiceUpdateInput,
+                   user: User = Depends(current_user), db: Session = Depends(get_db)):
+    service = db.get(ServiceCatalog, service_id)
+    if service is None:
+        raise HTTPException(status_code=404, detail="تعرفه خدمت پیدا نشد.")
+    if user.role not in {"owner", "branch_manager", "accountant"}:
+        raise HTTPException(status_code=403, detail="ویرایش تعرفه برای نقش شما مجاز نیست.")
+    if service.branch_id is None:
+        if user.role != "owner":
+            raise HTTPException(status_code=403, detail="تعرفه سراسری فقط توسط مدیر کل قابل ویرایش است.")
+    else:
+        require_branch(user, service.branch_id, db)
+    service.title = data.title.strip()
+    service.unit = data.unit.strip()
+    service.price_toman = data.price_toman
+    service.is_active = data.is_active
+    db.add(AuditEvent(actor_user_id=user.id, action="service_catalog_updated"))
+    db.commit()
+    db.refresh(service)
+    return {"id": service.id, "branch_id": service.branch_id, "title": service.title,
+        "unit": service.unit, "price_toman": service.price_toman,
+        "is_active": service.is_active}
 
 
 @router.post("/orders", status_code=201)
