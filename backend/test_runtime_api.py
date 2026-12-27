@@ -243,5 +243,60 @@ class RuntimeApiTests(unittest.TestCase):
         self.assertEqual(second_done.json()["status"], "succeeded")
 
 
+    def test_running_run_cancellation_is_cooperative_and_requires_worker_ack(self):
+        os.environ["REALITYX_WORKER_TOKEN"] = "server-secret-token"
+        scenario = self.client.post("/v1/automation/scenarios", json={
+            "name": "Cancelable",
+            "steps": [{"id": "only", "title": "Only step"}],
+        }).json()
+        self.client.post(f"/v1/automation/scenarios/{scenario['id']}/validate")
+        run = self.client.post("/v1/automation/runs", json={"scenario_id": scenario["id"]}).json()
+        headers = {"X-Realityx-Worker-Token": "server-secret-token"}
+        claim = self.client.post("/v1/automation/runs/worker/claim", json={"worker_id": "worker-a"}, headers=headers).json()
+        lease = {"worker_id": "worker-a", "lease_token": claim["lease_token"]}
+        started = self.client.post(
+            f"/v1/automation/runs/worker/{run['id']}/steps/only/report",
+            json={**lease, "status": "running"}, headers=headers,
+        )
+        self.assertEqual(started.status_code, 200, started.text)
+        requested = self.client.post(f"/v1/automation/runs/{run['id']}/cancel")
+        self.assertEqual(requested.status_code, 200)
+        self.assertEqual(requested.json()["status"], "running")
+        self.assertTrue(requested.json()["cancel_requested_at"])
+        heartbeat = self.client.post(
+            f"/v1/automation/runs/worker/{run['id']}/heartbeat",
+            json={**lease, "lease_seconds": 120}, headers=headers,
+        )
+        self.assertTrue(heartbeat.json()["cancel_requested"])
+        premature_ack = self.client.post(
+            f"/v1/automation/runs/worker/{run['id']}/cancel-ack",
+            json=lease, headers=headers,
+        )
+        self.assertEqual(premature_ack.status_code, 409)
+        finished = self.client.post(
+            f"/v1/automation/runs/worker/{run['id']}/steps/only/report",
+            json={**lease, "status": "succeeded"}, headers=headers,
+        )
+        self.assertEqual(finished.status_code, 200, finished.text)
+        self.assertEqual(finished.json()["status"], "cancelled")
+
+    def test_worker_can_acknowledge_cancellation_when_no_step_is_active(self):
+        os.environ["REALITYX_WORKER_TOKEN"] = "server-secret-token"
+        scenario_id = self.create_validated()
+        run = self.client.post("/v1/automation/runs", json={"scenario_id": scenario_id}).json()
+        headers = {"X-Realityx-Worker-Token": "server-secret-token"}
+        claim = self.client.post("/v1/automation/runs/worker/claim", json={"worker_id": "worker-a"}, headers=headers).json()
+        lease = {"worker_id": "worker-a", "lease_token": claim["lease_token"]}
+        requested = self.client.post(f"/v1/automation/runs/{run['id']}/cancel")
+        self.assertEqual(requested.status_code, 200)
+        ack = self.client.post(
+            f"/v1/automation/runs/worker/{run['id']}/cancel-ack",
+            json=lease, headers=headers,
+        )
+        self.assertEqual(ack.status_code, 200, ack.text)
+        self.assertEqual(ack.json()["status"], "cancelled")
+        self.assertNotIn("lease_token_hash", ack.json())
+
+
 if __name__ == "__main__":
     unittest.main()
