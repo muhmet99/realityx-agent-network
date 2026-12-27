@@ -102,6 +102,16 @@ def init_run_store() -> None:
         db.execute("CREATE INDEX IF NOT EXISTS idx_automation_steps_run ON automation_run_steps(run_id, position)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_automation_approvals_run ON automation_approvals(run_id, status)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_automation_audit_run ON automation_audit_events(run_id, id)")
+        db.execute("""
+            CREATE TRIGGER IF NOT EXISTS automation_audit_no_update
+            BEFORE UPDATE ON automation_audit_events
+            BEGIN SELECT RAISE(ABORT, 'audit events are append-only'); END
+        """)
+        db.execute("""
+            CREATE TRIGGER IF NOT EXISTS automation_audit_no_delete
+            BEFORE DELETE ON automation_audit_events
+            BEGIN SELECT RAISE(ABORT, 'audit events are append-only'); END
+        """)
 
 
 class RunCreate(BaseModel):
