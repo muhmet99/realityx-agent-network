@@ -72,6 +72,11 @@ class JournalInput(BaseModel):
             raise ValueError("سرفصل حساب الزامی است.")
         return self
 
+class JournalReversalInput(BaseModel):
+    reversal_date: date
+    reason: str = Field(min_length=3, max_length=250)
+
+
 
 def post_source_journal(db: Session, *, branch_id: int, entry_date: date, description: str,
                         created_by: str, source_key: str,
@@ -177,6 +182,58 @@ def list_journals(branch_id: int = Query(ge=1, le=9), limit: int = Query(default
                        "lines": [{"account_code": x.account_code, "description": x.description,
                                   "debit_toman": x.debit_toman, "credit_toman": x.credit_toman} for x in lines]})
     return {"branch_id": branch_id, "journals": result}
+
+
+@router.post("/journals/{journal_id}/reverse", status_code=201)
+def reverse_journal(journal_id: int, data: JournalReversalInput,
+                    user: User = Depends(current_user), db: Session = Depends(get_db)):
+    original = db.get(JournalEntry, journal_id)
+    if original is None:
+        raise HTTPException(status_code=404, detail="سند حسابداری پیدا نشد.")
+    accounting_access(user, original.branch_id, db)
+    if original.reference.startswith("REV-"):
+        raise HTTPException(status_code=409, detail="سند برگشت را نمی‌توان دوباره برگشت زد.")
+    reversal_reference = f"REV-{original.id}"
+    existing = db.scalar(select(JournalEntry).where(
+        JournalEntry.branch_id == original.branch_id,
+        JournalEntry.reference == reversal_reference,
+    ))
+    if existing is not None:
+        raise HTTPException(status_code=409, detail="این سند قبلاً برگشت داده شده است.")
+    original_lines = db.scalars(select(JournalLine).where(
+        JournalLine.entry_id == original.id).order_by(JournalLine.id)).all()
+    if len(original_lines) < 2:
+        raise HTTPException(status_code=409, detail="ردیف‌های سند برای برگشت معتبر نیستند.")
+
+    reversal = JournalEntry(
+        branch_id=original.branch_id,
+        entry_date=data.reversal_date,
+        description=f"برگشت سند {original.id}: {data.reason.strip()}",
+        reference=reversal_reference,
+        created_by=user.id,
+    )
+    db.add(reversal)
+    db.flush()
+    for line in original_lines:
+        db.add(JournalLine(
+            entry_id=reversal.id,
+            account_code=line.account_code,
+            description=f"برگشت: {line.description}"[:250],
+            debit_toman=line.credit_toman,
+            credit_toman=line.debit_toman,
+        ))
+    db.add(AuditEvent(actor_user_id=user.id, action="journal_reversed"))
+    db.commit()
+    return {
+        "id": reversal.id,
+        "original_journal_id": original.id,
+        "branch_id": reversal.branch_id,
+        "entry_date": reversal.entry_date.isoformat(),
+        "reference": reversal.reference,
+        "status": "posted",
+        "total_debit_toman": sum(line.credit_toman for line in original_lines),
+        "total_credit_toman": sum(line.debit_toman for line in original_lines),
+    }
 
 
 @router.get("/trial-balance")
