@@ -2734,7 +2734,6 @@ private fun AttendancePanel(apiUrl: String, token: String, branchText: String, r
 @Composable
 private fun PayrollPanel(apiUrl: String, token: String, branchText: String) {
     val context = LocalContext.current
-    var pendingPayslipBytes by remember { mutableStateOf<ByteArray?>(null) }
     val scope = rememberCoroutineScope()
     val branch = branchText.normalizedDigits().toIntOrNull()
     var staff by remember { mutableStateOf(org.json.JSONArray()) }
