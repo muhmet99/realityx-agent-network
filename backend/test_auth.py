@@ -177,3 +177,22 @@ def test_first_login_password_rotation_and_owner_session_controls(monkeypatch):
             "username": "branch.staff",
             "password": "Staff-reset-password-789!",
         }).status_code == 403
+
+
+def test_login_is_temporarily_locked_after_five_failed_attempts():
+    import uuid
+
+    username = "lockout-" + uuid.uuid4().hex[:12]
+    with TestClient(main.app) as client:
+        for attempt in range(5):
+            response = client.post("/v1/auth/login", json={
+                "username": username,
+                "password": "Definitely-wrong-password-123!",
+            })
+            assert response.status_code == (429 if attempt == 4 else 401)
+        blocked = client.post("/v1/auth/login", json={
+            "username": username,
+            "password": "Any-password-123!",
+        })
+        assert blocked.status_code == 429
+        assert "قفل" in blocked.json()["detail"]
