@@ -4149,6 +4149,7 @@ private fun CommunicationsScreen(
 
     fun loadAttachments(messageId: Int) {
         selectedAttachmentMessageId = messageId
+        attachmentRows = org.json.JSONArray()
         scope.launch {
             try {
                 attachmentRows = withContext(Dispatchers.IO) {
