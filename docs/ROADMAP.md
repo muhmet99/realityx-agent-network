@@ -10,7 +10,8 @@ The target is a prompt-driven general-purpose automation platform hosted initial
 - [x] Two simulation-specific n8n workflow exports.
 - [x] General platform architecture and initial product contracts.
 - [x] Android phone-host constraints and staged deployment documented.
-- [x] Generic versioned scenario-definition API with history, graph validation and export.
+- [x] Generic versioned scenario-definition API with history, graph validation, export and safe revalidated import.
+- [x] Persistence tests for immutable versions and import validation.
 - [x] Basic unit tests for scenario graph validation and high-risk approval policy.
 - [ ] Termux/PRoot installation verified on the user's device.
 - [ ] n8n npm 2.x compatibility verified on ARM64.
