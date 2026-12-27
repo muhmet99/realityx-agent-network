@@ -119,6 +119,7 @@ def seed_chart_of_accounts(db: Session):
         ("5000", "هزینه ملزومات", "expense", "debit"),
         ("5100", "هزینه تعمیرات", "expense", "debit"),
         ("5200", "سایر هزینه‌ها", "expense", "debit"),
+        ("5300", "کسری و اضافه صندوق", "expense", "debit"),
     ]
     for code, name, kind, side in defaults:
         if db.get(LedgerAccount, code) is None:
