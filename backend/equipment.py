@@ -80,6 +80,17 @@ class RepairPart(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
+class RepairPartReturn(Base):
+    __tablename__ = "repair_part_returns"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    repair_part_id: Mapped[int] = mapped_column(ForeignKey("repair_parts.id"), index=True)
+    quantity: Mapped[int] = mapped_column(Integer)
+    unit_cost_toman: Mapped[int] = mapped_column(Integer)
+    total_cost_toman: Mapped[int] = mapped_column(Integer)
+    returned_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
 class DeviceInput(BaseModel):
     branch_id: int = Field(ge=1, le=9)
     name: str = Field(min_length=2, max_length=120)
@@ -104,6 +115,10 @@ class RepairInput(BaseModel):
 
 class RepairPartInput(BaseModel):
     inventory_item_id: int = Field(gt=0)
+    quantity: int = Field(gt=0, le=100_000)
+
+
+class RepairPartReturnInput(BaseModel):
     quantity: int = Field(gt=0, le=100_000)
 
 
@@ -253,12 +268,22 @@ def list_repairs(device_id: int, user: User = Depends(current_user), db: Session
     for row in rows:
         parts = db.scalars(select(RepairPart).where(RepairPart.repair_id == row.id)).all()
         parts_cost = sum(part.total_cost_toman for part in parts)
+        parts_payload = []
+        for part in parts:
+            returns = db.scalars(select(RepairPartReturn).where(
+                RepairPartReturn.repair_part_id == part.id)).all()
+            returned_quantity = sum(item.quantity for item in returns)
+            parts_payload.append({"id": part.id, "item_name": part.item_name,
+                "quantity": part.quantity, "returned_quantity": returned_quantity,
+                "remaining_quantity": part.quantity - returned_quantity, "unit": part.unit,
+                "unit_cost_toman": part.unit_cost_toman, "total_cost_toman": part.total_cost_toman,
+                "returns": [{"id": item.id, "quantity": item.quantity,
+                    "total_cost_toman": item.total_cost_toman,
+                    "created_at": item.created_at.isoformat()} for item in returns]})
         result.append({"id": row.id, "description": row.description, "status": row.status,
             "cost_toman": row.cost_toman, "parts_cost_toman": parts_cost,
             "total_cost_toman": row.cost_toman + parts_cost,
-            "parts": [{"id": part.id, "item_name": part.item_name,
-                "quantity": part.quantity, "unit": part.unit, "unit_cost_toman": part.unit_cost_toman,
-                "total_cost_toman": part.total_cost_toman} for part in parts],
+            "parts": parts_payload,
             "technician_notes": row.technician_notes,
             "created_at": row.created_at.isoformat(),
             "completed_at": row.completed_at.isoformat() if row.completed_at else None})
@@ -313,6 +338,57 @@ def consume_repair_part(repair_id: int, data: RepairPartInput,
     return {"id": row.id, "repair_id": repair.id, "item_name": row.item_name,
         "quantity": row.quantity, "unit": row.unit, "unit_cost_toman": row.unit_cost_toman,
         "total_cost_toman": row.total_cost_toman, "remaining_quantity": item.quantity}
+
+
+@router.post("/repairs/{repair_id}/parts/{repair_part_id}/return", status_code=201)
+def return_repair_part(repair_id: int, repair_part_id: int, data: RepairPartReturnInput,
+                       user: User = Depends(current_user), db: Session = Depends(get_db)):
+    repair = db.scalar(select(Repair).where(Repair.id == repair_id).with_for_update())
+    if repair is None:
+        raise HTTPException(status_code=404, detail="درخواست تعمیر پیدا نشد.")
+    equipment_access(user, repair.branch_id, db)
+    if user.role not in {"owner", "branch_manager", "technician"}:
+        raise HTTPException(status_code=403, detail="ثبت برگشت قطعه برای نقش شما مجاز نیست.")
+    part = db.scalar(select(RepairPart).where(
+        RepairPart.id == repair_part_id, RepairPart.repair_id == repair.id).with_for_update())
+    if part is None:
+        raise HTTPException(status_code=404, detail="قطعه مصرف‌شده در این تعمیر پیدا نشد.")
+    returned_quantity = db.scalar(select(func.coalesce(func.sum(RepairPartReturn.quantity), 0)).where(
+        RepairPartReturn.repair_part_id == part.id)) or 0
+    remaining = part.quantity - int(returned_quantity)
+    if data.quantity > remaining:
+        raise HTTPException(status_code=409, detail="تعداد برگشتی از قطعات مصرف‌شده و برگشت‌نخورده بیشتر است.")
+    item = db.scalar(select(InventoryItem).where(
+        InventoryItem.id == part.inventory_item_id,
+        InventoryItem.branch_id == repair.branch_id).with_for_update())
+    if item is None:
+        raise HTTPException(status_code=404, detail="قلم انبار مربوط به قطعه پیدا نشد.")
+    new_quantity = item.quantity + data.quantity
+    previous_value = item.quantity * item.average_unit_cost_toman
+    returned_value = data.quantity * part.unit_cost_toman
+    item.quantity = new_quantity
+    item.average_unit_cost_toman = (previous_value + returned_value) // new_quantity
+    now = datetime.now(timezone.utc)
+    item.updated_at = now
+    total = data.quantity * part.unit_cost_toman
+    row = RepairPartReturn(repair_part_id=part.id, quantity=data.quantity,
+        unit_cost_toman=part.unit_cost_toman, total_cost_toman=total, returned_by=user.id)
+    db.add(row)
+    db.flush()
+    db.add(InventoryMovement(item_id=item.id, branch_id=repair.branch_id,
+        created_by=user.id, movement_type="in", quantity=data.quantity,
+        description=f"برگشت قطعه استفاده‌نشده از تعمیر #{repair.id}"))
+    post_source_journal(db, branch_id=repair.branch_id,
+        entry_date=now.astimezone(ZoneInfo("Asia/Tehran")).date(),
+        description=f"برگشت قطعه از تعمیر #{repair.id}",
+        created_by=user.id, source_key=f"repair-part-return:{row.id}",
+        lines=[("1100", "بازگشت قطعه به موجودی", total, 0),
+               ("5100", "کاهش هزینه قطعات تعمیر", 0, total)])
+    db.add(AuditEvent(actor_user_id=user.id, action="repair_part_returned"))
+    db.commit()
+    return {"id": row.id, "repair_part_id": part.id, "returned_quantity": data.quantity,
+        "remaining_quantity": remaining - data.quantity, "item_quantity": item.quantity,
+        "total_cost_toman": total}
 
 
 @router.post("/devices/{device_id}/repairs", status_code=201)
