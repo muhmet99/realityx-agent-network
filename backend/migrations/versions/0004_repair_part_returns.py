@@ -10,6 +10,10 @@ depends_on = None
 
 def upgrade():
     inspector = sa.inspect(op.get_bind())
+    if "repair_parts" in set(inspector.get_table_names()):
+        columns = {column["name"] for column in inspector.get_columns("repair_parts")}
+        if "returned_quantity" not in columns:
+            op.add_column("repair_parts", sa.Column("returned_quantity", sa.Integer(), nullable=False, server_default="0"))
     if "repair_part_returns" not in set(inspector.get_table_names()):
         op.create_table(
             "repair_part_returns",
@@ -28,5 +32,10 @@ def upgrade():
 
 
 def downgrade():
-    if "repair_part_returns" in set(sa.inspect(op.get_bind()).get_table_names()):
+    tables = set(sa.inspect(op.get_bind()).get_table_names())
+    if "repair_part_returns" in tables:
         op.drop_table("repair_part_returns")
+    if "repair_parts" in tables:
+        columns = {column["name"] for column in sa.inspect(op.get_bind()).get_columns("repair_parts")}
+        if "returned_quantity" in columns:
+            op.drop_column("repair_parts", "returned_quantity")
