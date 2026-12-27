@@ -1022,6 +1022,8 @@ def profit_loss_report(
 def list_inventory(branch_id: int = Query(ge=1, le=9),
                    user: User = Depends(current_user), db: Session = Depends(get_db)):
     require_branch(user, branch_id, db)
+    if user.role not in {"owner", "branch_manager", "accountant", "warehouse"}:
+        raise HTTPException(status_code=403, detail="مشاهده موجودی انبار برای نقش شما مجاز نیست.")
     items = db.scalars(select(InventoryItem).where(
         InventoryItem.branch_id == branch_id).order_by(InventoryItem.name)).all()
     minimums = {row.item_id: row.minimum_quantity for row in db.scalars(
@@ -1057,6 +1059,8 @@ def inventory_valuation(branch_id: int = Query(ge=1, le=9),
 def inventory_low_stock(branch_id: int = Query(ge=1, le=9),
                         user: User = Depends(current_user), db: Session = Depends(get_db)):
     require_branch(user, branch_id, db)
+    if user.role not in {"owner", "branch_manager", "accountant", "warehouse"}:
+        raise HTTPException(status_code=403, detail="مشاهده هشدارهای انبار برای نقش شما مجاز نیست.")
     rows = db.execute(select(InventoryItem, InventoryMinimumStock.minimum_quantity)
         .outerjoin(InventoryMinimumStock, (InventoryMinimumStock.item_id == InventoryItem.id) &
                    (InventoryMinimumStock.branch_id == InventoryItem.branch_id))
