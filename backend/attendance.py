@@ -206,14 +206,6 @@ class LeaveInput(BaseModel):
     end_date: date
     reason: str = Field(min_length=3, max_length=1000)
 
-    @classmethod
-    def model_validate(cls, obj, *args, **kwargs):
-        value = super().model_validate(obj, *args, **kwargs)
-        if value.end_date < value.start_date:
-            raise ValueError("تاریخ پایان مرخصی نمی‌تواند قبل از شروع باشد.")
-        return value
-
-
 class LeaveReviewInput(BaseModel):
     status: Literal["approved", "rejected"]
     review_note: str = Field(default="", max_length=500)
