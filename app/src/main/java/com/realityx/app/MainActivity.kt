@@ -2735,18 +2735,6 @@ private fun AttendancePanel(apiUrl: String, token: String, branchText: String, r
 private fun PayrollPanel(apiUrl: String, token: String, branchText: String) {
     val context = LocalContext.current
     var pendingPayslipBytes by remember { mutableStateOf<ByteArray?>(null) }
-    val savePayslip = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/pdf")
-    ) { uri ->
-        if (uri != null) {
-            try {
-                pendingPayslipBytes?.let { bytes ->
-                    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
-                    message = "فیش حقوقی به صورت PDF ذخیره شد."
-                }
-            } catch (e: Exception) { message = e.message ?: "ذخیره فیش حقوقی ناموفق بود." }
-        } else message = "ذخیره فیش حقوقی لغو شد."
-    }
     val scope = rememberCoroutineScope()
     val branch = branchText.normalizedDigits().toIntOrNull()
     var staff by remember { mutableStateOf(org.json.JSONArray()) }
@@ -2763,6 +2751,19 @@ private fun PayrollPanel(apiUrl: String, token: String, branchText: String) {
     var compensationRows by remember { mutableStateOf(org.json.JSONArray()) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("حقوق کارکنان فقط برای مالک و حسابدار قابل مشاهده است.") }
+    var pendingPayslipBytes by remember { mutableStateOf<ByteArray?>(null) }
+    val savePayslip = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) {
+            try {
+                pendingPayslipBytes?.let { bytes ->
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    message = "فیش حقوقی به صورت PDF ذخیره شد."
+                }
+            } catch (e: Exception) { message = e.message ?: "ذخیره فیش حقوقی ناموفق بود." }
+        } else message = "ذخیره فیش حقوقی لغو شد."
+    }
 
     fun refresh() {
         if (branch == null) return
