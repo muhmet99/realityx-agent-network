@@ -1,4 +1,5 @@
 from datetime import date, datetime, time, timedelta, timezone
+import json
 from zoneinfo import ZoneInfo
 from typing import Literal
 
@@ -54,6 +55,23 @@ class JournalReversalLink(Base):
     original_journal_id: Mapped[int] = mapped_column(ForeignKey("journal_entries.id"), nullable=False)
     reversal_journal_id: Mapped[int] = mapped_column(ForeignKey("journal_entries.id"), nullable=False)
     created_by: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class JournalCorrectionRequest(Base):
+    __tablename__ = "journal_correction_requests"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    original_journal_id: Mapped[int] = mapped_column(ForeignKey("journal_entries.id"), index=True)
+    branch_id: Mapped[int] = mapped_column(ForeignKey("branches.id"), index=True)
+    requested_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    reason: Mapped[str] = mapped_column(String(500))
+    replacement_date: Mapped[date] = mapped_column(Date)
+    description: Mapped[str] = mapped_column(String(500))
+    reference: Mapped[str] = mapped_column(String(80), default="")
+    lines_json: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    reviewed_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
@@ -128,6 +146,22 @@ class JournalInput(BaseModel):
 class JournalReversalInput(BaseModel):
     reversal_date: date
     reason: str = Field(min_length=3, max_length=250)
+
+
+class JournalCorrectionRequestInput(BaseModel):
+    replacement_date: date
+    description: str = Field(min_length=3, max_length=500)
+    reference: str = Field(default="", max_length=80)
+    reason: str = Field(min_length=3, max_length=500)
+    lines: list[JournalLineInput] = Field(min_length=2, max_length=50)
+
+    @model_validator(mode="after")
+    def balanced(self):
+        debit = sum(line.debit_toman for line in self.lines)
+        credit = sum(line.credit_toman for line in self.lines)
+        if debit <= 0 or debit != credit:
+            raise ValueError("جمع بدهکار و بستانکار اصلاحیه باید برابر و بیشتر از صفر باشد.")
+        return self
 
 
 
