@@ -24,7 +24,7 @@ app.include_router(automation_router)
 app.include_router(runtime_router)
 app.include_router(agents_router)
 origins=[x.strip() for x in os.getenv("REALITYX_ALLOWED_ORIGINS","http://localhost:8000").split(",") if x.strip()]
-app.add_middleware(CORSMiddleware,allow_origins=origins,allow_credentials=False,allow_methods=["GET","POST","PUT"],allow_headers=["Content-Type","Idempotency-Key","X-Realityx-Admin-Token"])
+app.add_middleware(CORSMiddleware,allow_origins=origins,allow_credentials=False,allow_methods=["GET","POST","PUT"],allow_headers=["Content-Type","Idempotency-Key","X-Realityx-Admin-Token","X-Realityx-Worker-Token"])
 @contextmanager
 def conn():
  c=sqlite3.connect(DB,timeout=15); c.row_factory=sqlite3.Row
