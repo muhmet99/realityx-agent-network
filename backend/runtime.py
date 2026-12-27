@@ -494,10 +494,20 @@ def decide_approval(run_id: str, approval_id: str, decision: ApprovalDecision):
 @router.post("/{run_id}/cancel")
 def cancel_run(run_id: str, actor: str = "local-user"):
     with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
         run = _get_run_or_404(db, run_id)
-        if run["status"] not in {"awaiting_approval", "queued"}:
-            raise HTTPException(status_code=409, detail="Only runs not yet executing can be cancelled by this control plane")
         now = _now()
+        if run["status"] in {"leased", "running"}:
+            if run["cancel_requested_at"]:
+                return _run_detail(db, run_id)
+            db.execute(
+                "UPDATE automation_runs SET cancel_requested_at=?,updated_at=? WHERE id=?",
+                (now, now, run_id),
+            )
+            _audit(db, run_id, "run.cancel_requested", actor, {"worker_id": run["worker_id"]})
+            return _run_detail(db, run_id)
+        if run["status"] not in {"awaiting_approval", "queued"}:
+            raise HTTPException(status_code=409, detail="Run is already terminal and cannot be cancelled")
         db.execute("UPDATE automation_runs SET status='cancelled',updated_at=? WHERE id=?", (now, run_id))
         db.execute(
             "UPDATE automation_run_steps SET status='cancelled',updated_at=? "
