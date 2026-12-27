@@ -2916,19 +2916,36 @@ private fun PayrollPanel(apiUrl: String, token: String, branchText: String) {
                             } catch (e: Exception) { message = e.message ?: "ساخت PDF فیش ناموفق بود." }
                         }, modifier = Modifier.fillMaxWidth()) { Text("ذخیره فیش حقوقی PDF") }
                         if (row.optString("status") != "paid") {
-                            OutlinedButton(enabled = !busy, onClick = {
-                                scope.launch {
-                                    busy = true
-                                    try {
-                                        withContext(Dispatchers.IO) {
-                                            apiRequest(apiUrl, "/v1/payroll/${row.optInt("id")}/paid", "POST", token, JSONObject())
-                                        }
-                                        message = "پرداخت فیش ثبت شد."
-                                        refresh()
-                                    } catch (e: Exception) { message = e.message ?: "ثبت پرداخت ناموفق بود." }
-                                    finally { busy = false }
-                                }
-                            }, modifier = Modifier.fillMaxWidth()) { Text("ثبت پرداخت حقوق") }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(enabled = !busy, onClick = {
+                                    scope.launch {
+                                        busy = true
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                apiRequest(apiUrl, "/v1/payroll/${row.optInt("id")}/paid", "POST", token,
+                                                    JSONObject().put("payment_method", "cash"))
+                                            }
+                                            message = "پرداخت نقدی ثبت و در حسابداری شعبه به‌عنوان هزینه حقوق سند شد."
+                                            refresh()
+                                        } catch (e: Exception) { message = e.message ?: "ثبت پرداخت نقدی ناموفق بود." }
+                                        finally { busy = false }
+                                    }
+                                }, modifier = Modifier.weight(1f)) { Text("پرداخت نقدی") }
+                                OutlinedButton(enabled = !busy, onClick = {
+                                    scope.launch {
+                                        busy = true
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                apiRequest(apiUrl, "/v1/payroll/${row.optInt("id")}/paid", "POST", token,
+                                                    JSONObject().put("payment_method", "card"))
+                                            }
+                                            message = "پرداخت کارتی ثبت و در حسابداری شعبه به‌عنوان هزینه حقوق سند شد."
+                                            refresh()
+                                        } catch (e: Exception) { message = e.message ?: "ثبت پرداخت کارتی ناموفق بود." }
+                                        finally { busy = false }
+                                    }
+                                }, modifier = Modifier.weight(1f)) { Text("پرداخت کارت/بانک") }
+                            }
                         }
                     }
                 }
