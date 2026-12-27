@@ -2,6 +2,7 @@
 import os
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -296,6 +297,53 @@ class RuntimeApiTests(unittest.TestCase):
         self.assertEqual(ack.status_code, 200, ack.text)
         self.assertEqual(ack.json()["status"], "cancelled")
         self.assertNotIn("lease_token_hash", ack.json())
+
+
+    def test_concurrent_workers_cannot_claim_the_same_run(self):
+        os.environ["REALITYX_WORKER_TOKEN"] = "server-secret-token"
+        scenario_id = self.create_validated()
+        self.client.post("/v1/automation/runs", json={"scenario_id": scenario_id})
+        headers = {"X-Realityx-Worker-Token": "server-secret-token"}
+        def claim(worker):
+            return self.client.post(
+                "/v1/automation/runs/worker/claim",
+                json={"worker_id": worker},
+                headers=headers,
+            )
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = list(pool.map(claim, ["worker-a", "worker-b"]))
+        bodies = [response.json() for response in responses]
+        self.assertEqual(sum(1 for body in bodies if body["claimed"]), 1)
+        self.assertEqual(sum(1 for body in bodies if not body["claimed"]), 1)
+
+    def test_expired_worker_lease_is_not_silently_requeued(self):
+        os.environ["REALITYX_WORKER_TOKEN"] = "server-secret-token"
+        scenario_id = self.create_validated()
+        run = self.client.post("/v1/automation/runs", json={"scenario_id": scenario_id}).json()
+        headers = {"X-Realityx-Worker-Token": "server-secret-token"}
+        claim = self.client.post(
+            "/v1/automation/runs/worker/claim",
+            json={"worker_id": "worker-a"},
+            headers=headers,
+        ).json()
+        with runtime._connect() as db:
+            db.execute(
+                "UPDATE automation_runs SET lease_expires_at=? WHERE id=?",
+                ("2000-01-01T00:00:00+00:00", run["id"]),
+            )
+        heartbeat = self.client.post(
+            f"/v1/automation/runs/worker/{run['id']}/heartbeat",
+            json={"worker_id": "worker-a", "lease_token": claim["lease_token"]},
+            headers=headers,
+        )
+        self.assertEqual(heartbeat.status_code, 409)
+        next_claim = self.client.post(
+            "/v1/automation/runs/worker/claim",
+            json={"worker_id": "worker-b"},
+            headers=headers,
+        )
+        self.assertFalse(next_claim.json()["claimed"])
+        self.assertEqual(self.client.get(f"/v1/automation/runs/{run['id']}").json()["status"], "leased")
 
 
 if __name__ == "__main__":
