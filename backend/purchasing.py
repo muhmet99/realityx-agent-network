@@ -1,10 +1,10 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import DateTime, ForeignKey, Integer, String, select, func
+from sqlalchemy import Date, DateTime, ForeignKey, Integer, String, UniqueConstraint, select, func
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from auth import AuditEvent, Base, User, current_user, get_db
@@ -35,6 +35,18 @@ class Purchase(Base):
     notes: Mapped[str] = mapped_column(String(500), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class PurchaseDueDate(Base):
+    __tablename__ = "purchase_due_dates"
+    __table_args__ = (UniqueConstraint("purchase_id", name="uq_purchase_due_date"),)
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    purchase_id: Mapped[int] = mapped_column(ForeignKey("purchases.id"), index=True)
+    branch_id: Mapped[int] = mapped_column(ForeignKey("branches.id"), index=True)
+    due_date: Mapped[date] = mapped_column(Date, index=True)
+    note: Mapped[str] = mapped_column(String(500), default="")
+    updated_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
 class PurchaseReturn(Base):
@@ -95,6 +107,11 @@ class PurchaseLineInput(BaseModel):
     unit: str = Field(default="عدد", min_length=1, max_length=24)
     quantity: int = Field(gt=0, le=1_000_000)
     unit_cost_toman: int = Field(ge=0, le=1_000_000_000)
+
+
+class PurchaseDueDateInput(BaseModel):
+    due_date: date
+    note: str = Field(default="", max_length=500)
 
 
 class PurchaseReturnLineInput(BaseModel):
@@ -273,11 +290,39 @@ def list_purchases(branch_id: int = Query(ge=1, le=9),
     result = []
     for purchase in rows:
         supplier = db.get(Supplier, purchase.supplier_id)
+        due = db.scalar(select(PurchaseDueDate).where(PurchaseDueDate.purchase_id == purchase.id))
         result.append({"id": purchase.id, "supplier_name": supplier.name if supplier else "",
                        "status": purchase.status, "total_toman": purchase.total_toman,
+                       "due_date": due.due_date.isoformat() if due else None,
+                       "due_note": due.note if due else "",
                        "created_at": purchase.created_at.isoformat(),
                        "received_at": purchase.received_at.isoformat() if purchase.received_at else None})
     return {"purchases": result}
+
+
+@router.put("/purchases/{purchase_id}/due-date")
+def set_purchase_due_date(purchase_id: int, data: PurchaseDueDateInput,
+                          user: User = Depends(current_user), db: Session = Depends(get_db)):
+    purchase = db.get(Purchase, purchase_id)
+    if purchase is None:
+        raise HTTPException(status_code=404, detail="خرید پیدا نشد.")
+    purchasing_access(user, purchase.branch_id, db)
+    if user.role not in {"owner", "branch_manager", "accountant"}:
+        raise HTTPException(status_code=403, detail="تنظیم سررسید خرید برای نقش شما مجاز نیست.")
+    row = db.scalar(select(PurchaseDueDate).where(
+        PurchaseDueDate.purchase_id == purchase_id).with_for_update())
+    if row is None:
+        row = PurchaseDueDate(purchase_id=purchase_id, branch_id=purchase.branch_id,
+            due_date=data.due_date, note=data.note.strip(), updated_by=user.id)
+        db.add(row)
+    else:
+        row.due_date = data.due_date
+        row.note = data.note.strip()
+        row.updated_by = user.id
+        row.updated_at = datetime.now(timezone.utc)
+    db.add(AuditEvent(actor_user_id=user.id, action="purchase_due_date_updated"))
+    db.commit()
+    return {"purchase_id": purchase_id, "due_date": row.due_date.isoformat(), "note": row.note}
 
 
 @router.get("/purchases/{purchase_id}")
@@ -289,7 +334,10 @@ def get_purchase(purchase_id: int, user: User = Depends(current_user), db: Sessi
     supplier = db.get(Supplier, purchase.supplier_id)
     lines = db.scalars(select(PurchaseLine).where(PurchaseLine.purchase_id == purchase.id)
                        .order_by(PurchaseLine.id)).all()
+    due = db.scalar(select(PurchaseDueDate).where(PurchaseDueDate.purchase_id == purchase.id))
     return {"id": purchase.id, "branch_id": purchase.branch_id,
+            "due_date": due.due_date.isoformat() if due else None,
+            "due_note": due.note if due else "",
             "supplier_id": purchase.supplier_id, "supplier_name": supplier.name if supplier else "",
             "status": purchase.status, "total_toman": purchase.total_toman,
             "notes": purchase.notes,
