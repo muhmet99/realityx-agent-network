@@ -2324,7 +2324,7 @@ private fun EquipmentPanel(apiUrl: String, token: String, branchText: String, ro
                     for (i in 0 until usedParts.length()) {
                         val part = usedParts.optJSONObject(i) ?: continue
                         Text(part.optString("item_name") + " • " + part.optInt("quantity") +
-                            " عدد • " + part.optLong("total_cost_toman") + " تومان")
+                            " " + part.optString("unit", "عدد") + " • " + part.optLong("total_cost_toman") + " تومان")
                     }
                 }
                 if (selectedRepairRow != null &&
