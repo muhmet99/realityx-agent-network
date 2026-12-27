@@ -18,7 +18,7 @@ The target is a prompt-driven general-purpose automation platform hosted initial
 - [ ] Termux/PRoot installation verified on the user's device.
 - [ ] n8n npm 2.x compatibility verified on ARM64.
 - [ ] API ↔ n8n end-to-end execution verified on the phone.
-- [ ] CI result verified for the latest runtime-control-plane commits.
+- [x] GitHub Actions validation passed on runtime-control-plane commit 28845ef (19 unit/API tests, Python syntax, JSON assets and Compose config).
 
 ## Phase 1 — Architecture and phone-host feasibility
 - [x] Define component ownership and request lifecycle.
