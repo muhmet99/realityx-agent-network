@@ -136,6 +136,8 @@ class PurchaseInput(BaseModel):
     branch_id: int = Field(ge=1, le=9)
     supplier_id: int = Field(gt=0)
     notes: str = Field(default="", max_length=500)
+    due_date: date | None = None
+    due_note: str = Field(default="", max_length=500)
     lines: List[PurchaseLineInput] = Field(min_length=1, max_length=100)
 
 
@@ -273,6 +275,10 @@ def create_purchase(data: PurchaseInput, user: User = Depends(current_user), db:
         db.add(PurchaseLine(purchase_id=purchase.id, item_name=name, unit=unit,
                             quantity=quantity, unit_cost_toman=unit_cost,
                             line_total_toman=line_total))
+    if data.due_date is not None:
+        db.add(PurchaseDueDate(purchase_id=purchase.id, branch_id=purchase.branch_id,
+            due_date=data.due_date, note=data.due_note.strip(), updated_by=user.id))
+    db.add(AuditEvent(actor_user_id=user.id, action="purchase_created"))
     db.commit()
     db.refresh(purchase)
     return {"id": purchase.id, "branch_id": purchase.branch_id,
