@@ -1294,6 +1294,7 @@ private fun EquipmentPanel(apiUrl: String, token: String, branchText: String, ro
     var selectedRepair by remember { mutableStateOf("") }
     var repairStatus by remember { mutableStateOf("in_progress") }
     var repairCost by remember { mutableStateOf("0") }
+    var repairPaymentMethod by remember { mutableStateOf("cash") }
     var technicianNotes by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("دستگاه‌ها، خرابی‌ها و تعمیرات شعبه را پیگیری کنید.") }
     var busy by remember { mutableStateOf(false) }
@@ -1397,6 +1398,12 @@ private fun EquipmentPanel(apiUrl: String, token: String, branchText: String, ro
                     }
                     OutlinedTextField(repairCost, { repairCost = it.normalizedDigits().filter(Char::isDigit) },
                         label = { Text("هزینه تعمیر (تومان)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    Text("روش پرداخت هزینه تعمیر")
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(selected = repairPaymentMethod == "cash", onClick = { repairPaymentMethod = "cash" }, label = { Text("نقدی") })
+                        FilterChip(selected = repairPaymentMethod == "card", onClick = { repairPaymentMethod = "card" }, label = { Text("کارت‌خوان") })
+                        FilterChip(selected = repairPaymentMethod == "credit", onClick = { repairPaymentMethod = "credit" }, label = { Text("نسیه") })
+                    }
                     OutlinedTextField(technicianNotes, { technicianNotes = it },
                         label = { Text("گزارش فنی و قطعه تعویض‌شده") }, modifier = Modifier.fillMaxWidth(), maxLines = 3)
                     Button(enabled = !busy && (repairCost.toLongOrNull() ?: -1) >= 0, onClick = {
@@ -1406,7 +1413,8 @@ private fun EquipmentPanel(apiUrl: String, token: String, branchText: String, ro
                                 withContext(Dispatchers.IO) {
                                     apiRequest(apiUrl, "/v1/repairs/" + selectedRepair, "PATCH", token,
                                         JSONObject().put("status", repairStatus)
-                                            .put("cost_toman", repairCost.toLong())
+                                             .put("cost_toman", repairCost.toLong())
+                                            .put("payment_method", repairPaymentMethod)
                                             .put("technician_notes", technicianNotes.trim()))
                                 }
                                 message = "وضعیت تعمیر و گزارش فنی ثبت شد."
