@@ -217,6 +217,17 @@ def _attendance_manager(user: User, branch_id: int, db: Session):
         raise HTTPException(status_code=403, detail="مدیریت شیفت و مرخصی برای نقش شما مجاز نیست.")
 
 
+@router.get("/attendance/staff")
+def attendance_staff(branch_id: int = Query(ge=1, le=9),
+                     user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _attendance_manager(user, branch_id, db)
+    rows = db.scalars(select(User).where(User.is_active.is_(True)).order_by(User.username)).all()
+    return {"staff": [{"id": employee.id, "username": employee.username,
+        "role": employee.role, "branch_ids": [branch.id for branch in employee.branches]}
+        for employee in rows if branch_id in {branch.id for branch in employee.branches}
+        and employee.role != "owner"]}
+
+
 @router.post("/attendance/shifts", status_code=201)
 def create_shift(data: ShiftInput, user: User = Depends(current_user),
                  db: Session = Depends(get_db)):
