@@ -148,6 +148,27 @@ def test_financial_export_cash_reconciliation_repairs_and_attendance():
             "password": "Attendance-final-password-456!",
         })
         staff_headers = {"Authorization": f"Bearer {staff_login.json()['access_token']}"}
+
+        tariff = client.post("/v1/services", headers=owner_headers, json={
+            "branch_id": 1, "title": "چاپ سیاه و سفید", "unit": "برگ",
+            "price_toman": 2000,
+        })
+        assert tariff.status_code == 201
+        service_id = tariff.json()["id"]
+        assert client.post("/v1/orders", headers=staff_headers, json={
+            "branch_id": 1, "lines": [{"title": "قیمت‌گذاری دستی", "quantity": 1,
+                                        "unit_price_toman": 1}],
+        }).status_code == 403
+        assert client.post("/v1/orders", headers=staff_headers, json={
+            "branch_id": 1, "lines": [{"service_id": service_id, "quantity": 2,
+                                        "unit_price_toman": 1}],
+        }).status_code == 403
+        staff_order = client.post("/v1/orders", headers=staff_headers, json={
+            "branch_id": 1, "lines": [{"service_id": service_id, "quantity": 2}],
+        })
+        assert staff_order.status_code == 201
+        assert staff_order.json()["total_toman"] == 4000
+
         event = {"branch_id": 1, "latitude": 35.6892, "longitude": 51.3890,
                  "accuracy_m": 10}
         check_in = client.post("/v1/attendance/events", headers=staff_headers,
