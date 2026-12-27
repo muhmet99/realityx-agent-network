@@ -181,6 +181,22 @@ def test_financial_export_cash_reconciliation_repairs_and_attendance():
             "lines": [{"service_id": service_id, "quantity": 3}],
             "description": "تغییر تعداد مجاز",
         }).status_code == 200
+        tariff_update = client.put("/v1/services/" + str(service_id), headers=owner_headers, json={
+            "title": "چاپ سیاه و سفید", "unit": "برگ", "price_toman": 2500,
+            "is_active": True,
+        })
+        assert tariff_update.status_code == 200
+        order_snapshot = client.get("/v1/orders/" + str(staff_order.json()["id"]), headers=staff_headers)
+        assert order_snapshot.json()["total_toman"] == 6000
+        assert order_snapshot.json()["lines"][0]["unit_price_toman"] == 2000
+        deactivated_tariff = client.put("/v1/services/" + str(service_id), headers=owner_headers, json={
+            "title": "چاپ سیاه و سفید", "unit": "برگ", "price_toman": 2500,
+            "is_active": False,
+        })
+        assert deactivated_tariff.status_code == 200
+        assert client.post("/v1/orders", headers=staff_headers, json={
+            "branch_id": 1, "lines": [{"service_id": service_id, "quantity": 1}],
+        }).status_code == 404
         completed_staff_order = client.patch("/v1/orders/" + str(staff_order.json()["id"]),
             headers=staff_headers, json={"status": "completed", "payment_method": "card"})
         assert completed_staff_order.status_code == 200
