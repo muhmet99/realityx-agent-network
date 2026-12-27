@@ -1515,6 +1515,23 @@ private fun PurchasingPanel(apiUrl: String, token: String, branchText: String) {
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val branch = branchText.normalizedDigits().toIntOrNull()
+    fun loadMaintenance(deviceId: String) {
+        if (deviceId.toIntOrNull() == null) return
+        scope.launch {
+            try {
+                val data = withContext(Dispatchers.IO) {
+                    apiRequest(apiUrl, "/v1/devices/" + deviceId + "/maintenance", accessToken = token)
+                }
+                maintenancePlan = data.optJSONObject("plan") ?: JSONObject()
+                maintenanceRecords = data.optJSONArray("records") ?: org.json.JSONArray()
+                if (maintenancePlan.length() > 0) {
+                    maintenanceInterval = maintenancePlan.optString("interval_days", "90")
+                    maintenanceDueDate = maintenancePlan.optString("next_due_date", maintenanceDueDate)
+                    maintenanceInstructions = maintenancePlan.optString("instructions")
+                }
+            } catch (e: Exception) { message = e.message ?: "دریافت برنامه سرویس ناموفق بود." }
+        }
+    }
     fun refresh() {
         if (branch == null || branch !in 1..9) return
         scope.launch {
@@ -1702,6 +1719,12 @@ private fun EquipmentPanel(apiUrl: String, token: String, branchText: String, ro
     var issue by remember { mutableStateOf("") }
     var selectedDevice by remember { mutableStateOf("") }
     var repairs by remember { mutableStateOf(org.json.JSONArray()) }
+    var maintenancePlan by remember { mutableStateOf(JSONObject()) }
+    var maintenanceRecords by remember { mutableStateOf(org.json.JSONArray()) }
+    var maintenanceInterval by remember { mutableStateOf("90") }
+    var maintenanceDueDate by remember { mutableStateOf(LocalDate.now().plusDays(90).toString()) }
+    var maintenanceInstructions by remember { mutableStateOf("") }
+    var maintenanceNotes by remember { mutableStateOf("") }
     var selectedRepair by remember { mutableStateOf("") }
     var repairStatus by remember { mutableStateOf("in_progress") }
     var repairCost by remember { mutableStateOf("0") }
@@ -1741,7 +1764,10 @@ private fun EquipmentPanel(apiUrl: String, token: String, branchText: String, ro
                 }
                 if (selectedDevice.isBlank() && devices.length() > 0)
                     selectedDevice = devices.optJSONObject(0)?.optString("id").orEmpty()
-                if (selectedDevice.isNotBlank()) loadRepairs(selectedDevice)
+                if (selectedDevice.isNotBlank()) {
+                    loadRepairs(selectedDevice)
+                    loadMaintenance(selectedDevice)
+                }
                 message = "فهرست دستگاه‌ها به‌روز شد."
             } catch (e: Exception) { message = e.message ?: "دریافت دستگاه‌ها ناموفق بود." }
             finally { busy = false }
@@ -1782,6 +1808,7 @@ private fun EquipmentPanel(apiUrl: String, token: String, branchText: String, ro
                             selectedDevice = device.optString("id")
                             selectedRepair = ""
                             loadRepairs(selectedDevice)
+                            loadMaintenance(selectedDevice)
                         },
                         label = { Text(device.optString("name") + " • " + device.optString("status")) })
                 }
@@ -1798,6 +1825,61 @@ private fun EquipmentPanel(apiUrl: String, token: String, branchText: String, ro
                     }) {
                         Text("درخواست " + repair.optInt("id") + " • " + repair.optString("status") +
                             " • " + repair.optString("description"))
+                    }
+                }
+                Divider()
+                Text("سرویس دوره‌ای و نگهداری پیشگیرانه", fontWeight = FontWeight.Bold)
+                OutlinedTextField(maintenanceInterval, { maintenanceInterval = it.normalizedDigits().filter(Char::isDigit) },
+                    label = { Text("فاصله سرویس (روز)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(maintenanceDueDate, { maintenanceDueDate = it.normalizedDigits() },
+                    label = { Text("موعد سرویس بعدی (YYYY-MM-DD)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(maintenanceInstructions, { maintenanceInstructions = it },
+                    label = { Text("دستورالعمل نگهداری") }, modifier = Modifier.fillMaxWidth(), maxLines = 2)
+                Button(enabled = !busy && (maintenanceInterval.toIntOrNull() ?: 0) in 1..3650 &&
+                    runCatching { LocalDate.parse(maintenanceDueDate); true }.getOrDefault(false),
+                    onClick = {
+                        val interval = maintenanceInterval.toIntOrNull() ?: return@Button
+                        scope.launch {
+                            busy = true
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    apiRequest(apiUrl, "/v1/devices/" + selectedDevice + "/maintenance-plan",
+                                        "PUT", token, JSONObject().put("interval_days", interval)
+                                            .put("next_due_date", maintenanceDueDate)
+                                            .put("instructions", maintenanceInstructions.trim()))
+                                }
+                                message = "برنامه سرویس دوره‌ای ذخیره شد."
+                                loadMaintenance(selectedDevice)
+                            } catch (e: Exception) { message = e.message ?: "ذخیره برنامه سرویس ناموفق بود." }
+                            finally { busy = false }
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("ذخیره برنامه سرویس") }
+                if (maintenancePlan.length() > 0) {
+                    Text("موعد بعدی: " + maintenancePlan.optString("next_due_date") +
+                        " • هر " + maintenancePlan.optInt("interval_days") + " روز")
+                    OutlinedTextField(maintenanceNotes, { maintenanceNotes = it },
+                        label = { Text("گزارش سرویس انجام‌شده") }, modifier = Modifier.fillMaxWidth(), maxLines = 2)
+                    OutlinedButton(enabled = !busy, onClick = {
+                        scope.launch {
+                            busy = true
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    apiRequest(apiUrl, "/v1/devices/" + selectedDevice + "/maintenance/complete",
+                                        "POST", token, JSONObject().put("notes", maintenanceNotes.trim()))
+                                }
+                                maintenanceNotes = ""
+                                message = "سرویس دوره‌ای ثبت شد و موعد بعدی محاسبه شد."
+                                loadMaintenance(selectedDevice)
+                            } catch (e: Exception) { message = e.message ?: "ثبت سرویس ناموفق بود." }
+                            finally { busy = false }
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("ثبت انجام سرویس دوره‌ای") }
+                }
+                if (maintenanceRecords.length() > 0) {
+                    Text("سوابق سرویس دوره‌ای", fontWeight = FontWeight.SemiBold)
+                    for (i in 0 until maintenanceRecords.length()) {
+                        val record = maintenanceRecords.optJSONObject(i) ?: continue
+                        Text(record.optString("completed_at") + " • موعد بعدی: " + record.optString("next_due_date"))
                     }
                 }
                 if (selectedRepair.toIntOrNull() != null) {
