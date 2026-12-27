@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import DateTime, ForeignKey, Integer, String, UniqueConstraint, select, func
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
-from auth import Base, Branch, User, current_user, get_db
+from auth import AuditEvent, Base, Branch, User, current_user, get_db
 from accounting import post_source_journal
 
 router = APIRouter(prefix="/v1", tags=["branch-operations"])
@@ -741,6 +741,7 @@ def set_inventory_minimum(item_id: int, data: InventoryMinimumStockInput,
         row.minimum_quantity = data.minimum_quantity
         row.updated_by = user.id
         row.updated_at = datetime.now(timezone.utc)
+    db.add(AuditEvent(actor_user_id=user.id, action="inventory_minimum_stock_updated"))
     db.commit()
     return {"item_id": item_id, "branch_id": item.branch_id,
         "minimum_quantity": row.minimum_quantity}
@@ -782,6 +783,7 @@ def create_inventory_stocktake(data: InventoryStocktakeInput,
         results.append({"item_id": item.id, "name": item.name,
             "system_quantity": before, "counted_quantity": count.counted_quantity,
             "difference": difference})
+    db.add(AuditEvent(actor_user_id=user.id, action="inventory_stocktake_created"))
     db.commit()
     return {"id": stocktake.id, "branch_id": data.branch_id,
         "note": stocktake.note, "created_at": stocktake.created_at.isoformat(),
