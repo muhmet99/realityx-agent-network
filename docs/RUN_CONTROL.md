@@ -35,17 +35,15 @@ executed by these endpoints.
 - `POST /v1/automation/runs/{run_id}/approvals/{approval_id}` — approve or
   reject a pending approval.
 - `POST /v1/automation/runs/{run_id}/cancel` — cancel before execution starts.\n- `POST /v1/automation/runs/worker/claim` — atomically lease an approved queued run.\n- `POST /v1/automation/runs/worker/{run_id}/heartbeat` — renew an active lease.\n- `POST /v1/automation/runs/worker/{run_id}/steps/{step_id}/report` — report a lease-owned step state transition.
+- `POST /v1/automation/runs/worker/{run_id}/cancel-ack` — acknowledge cooperative cancellation after active steps stop.
 
 ## Safety and current limitations
 
 - Audit events are protected by SQLite triggers against UPDATE and DELETE.
-- Cancellation is accepted only while awaiting approval or queued. Once an
-  executor exists, it must implement cooperative cancellation and recovery.
+- Cancellation before execution is immediate. Cancellation during a worker lease is cooperative: the API flags the request, heartbeat reports it, and the worker must stop active work and acknowledge before the run is marked cancelled.
 - The API currently has no user authentication or role-based authorization.
   Keep it bound to loopback and do not expose it to a LAN, reverse proxy, or
   public network. Requester/approver labels are not authenticated identities.
-- `queued` does not dispatch work. A separate executor must later claim runs
-  transactionally, enforce tool allowlists, budgets, timeouts, retries,
-  idempotency at the action boundary, and human approvals before side effects.
+- `queued` does not dispatch work. The worker lease API records state only; a separate executor must enforce tool allowlists, budgets, timeouts, retries, action-level idempotency, and approvals before side effects.
 - The SQLite store is intended for the initial single-device phase, not
   multi-user distributed production.
