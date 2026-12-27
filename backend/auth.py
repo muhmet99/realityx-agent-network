@@ -300,7 +300,11 @@ def logout(request: Request, user: User = Depends(current_user), db: Session = D
     return {"status": "ok"}
 
 def initialize_auth():
-    Base.metadata.create_all(bind=engine)
+    # Development can bootstrap tables automatically. Production must apply
+    # versioned Alembic migrations before the API process starts.
+    auto_create = os.getenv("SCHEMA_AUTO_CREATE", "true" if os.getenv("APP_ENV", "development").lower() != "production" else "false")
+    if auto_create.strip().lower() in {"1", "true", "yes"}:
+        Base.metadata.create_all(bind=engine)
     with SessionLocal() as db:
         for index in range(1, 10):
             branch_name = f"شعبه {index}"
