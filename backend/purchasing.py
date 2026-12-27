@@ -432,7 +432,7 @@ def list_purchase_returns(purchase_id: int, user: User = Depends(current_user),
             PurchaseReturnLine.return_id == row.id)).all()
         result.append({"id": row.id, "total_toman": row.total_toman, "reason": row.reason,
             "created_at": row.created_at.isoformat(),
-            "lines": [{"item_name": x.item_name, "quantity": x.quantity,
+            "lines": [{"purchase_line_id": x.purchase_line_id, "item_name": x.item_name, "quantity": x.quantity,
                 "unit_cost_toman": x.unit_cost_toman, "line_total_toman": x.line_total_toman}
                 for x in lines]})
     return {"returns": result}
