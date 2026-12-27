@@ -267,16 +267,20 @@ def list_repairs(device_id: int, user: User = Depends(current_user), db: Session
     result = []
     for row in rows:
         parts = db.scalars(select(RepairPart).where(RepairPart.repair_id == row.id)).all()
-        parts_cost = sum(part.total_cost_toman for part in parts)
+        parts_cost = 0
         parts_payload = []
         for part in parts:
             returns = db.scalars(select(RepairPartReturn).where(
                 RepairPartReturn.repair_part_id == part.id)).all()
             returned_quantity = sum(item.quantity for item in returns)
+            returned_cost = sum(item.total_cost_toman for item in returns)
+            net_part_cost = part.total_cost_toman - returned_cost
+            parts_cost += net_part_cost
             parts_payload.append({"id": part.id, "item_name": part.item_name,
                 "quantity": part.quantity, "returned_quantity": returned_quantity,
                 "remaining_quantity": part.quantity - returned_quantity, "unit": part.unit,
                 "unit_cost_toman": part.unit_cost_toman, "total_cost_toman": part.total_cost_toman,
+                "returned_cost_toman": returned_cost, "net_cost_toman": net_part_cost,
                 "returns": [{"id": item.id, "quantity": item.quantity,
                     "total_cost_toman": item.total_cost_toman,
                     "created_at": item.created_at.isoformat()} for item in returns]})
