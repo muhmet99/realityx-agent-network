@@ -1,5 +1,6 @@
 """API tests for durable run, approval and audit control-plane behavior."""
 import os
+import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -344,6 +345,34 @@ class RuntimeApiTests(unittest.TestCase):
         )
         self.assertFalse(next_claim.json()["claimed"])
         self.assertEqual(self.client.get(f"/v1/automation/runs/{run['id']}").json()["status"], "leased")
+
+
+    def test_existing_run_database_migrates_worker_and_cancellation_columns(self):
+        legacy_path = Path(self.temp_dir.name) / "legacy.sqlite3"
+        previous_path = runtime.DB_PATH
+        runtime.DB_PATH = legacy_path
+        try:
+            with sqlite3.connect(legacy_path) as db:
+                db.execute("""
+                    CREATE TABLE automation_runs (
+                        id TEXT PRIMARY KEY,
+                        scenario_id TEXT NOT NULL,
+                        scenario_version INTEGER NOT NULL,
+                        status TEXT NOT NULL,
+                        input_json TEXT NOT NULL,
+                        idempotency_key TEXT UNIQUE,
+                        requested_by TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL,
+                        error TEXT
+                    )
+                """)
+            runtime.init_run_store()
+            with runtime._connect() as db:
+                columns = {row["name"] for row in db.execute("PRAGMA table_info(automation_runs)")}
+            self.assertTrue({"worker_id", "lease_token_hash", "lease_expires_at", "cancel_requested_at"}.issubset(columns))
+        finally:
+            runtime.DB_PATH = previous_path
 
 
 if __name__ == "__main__":
