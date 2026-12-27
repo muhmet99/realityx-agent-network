@@ -1,14 +1,17 @@
 import unittest
+from pydantic import ValidationError
 
 from automation import ScenarioSpec, validate_scenario_graph
 
 
-def make_spec(steps):
-    return ScenarioSpec.model_validate({
+def make_spec(steps, **overrides):
+    payload = {
         "schema_version": "1.0",
         "name": "Test plan",
         "steps": steps,
-    })
+        **overrides,
+    }
+    return ScenarioSpec.model_validate(payload)
 
 
 class ScenarioGraphTests(unittest.TestCase):
@@ -38,6 +41,14 @@ class ScenarioGraphTests(unittest.TestCase):
         result = validate_scenario_graph(spec)
         self.assertFalse(result["valid"])
         self.assertIn("cycle", result["errors"][0])
+
+    def test_high_risk_requires_approval(self):
+        with self.assertRaises(ValidationError):
+            make_spec(
+                [{"id": "send", "title": "Send payment"}],
+                risk_level="critical",
+                approval_policy="none",
+            )
 
 
 if __name__ == "__main__":
