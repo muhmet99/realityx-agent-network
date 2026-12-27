@@ -1,10 +1,10 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import DateTime, ForeignKey, Integer, String, select
+from sqlalchemy import Date, DateTime, ForeignKey, Integer, String, UniqueConstraint, select
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from auth import Base, User, current_user, get_db
@@ -24,6 +24,32 @@ class Device(Base):
     status: Mapped[str] = mapped_column(String(24), default="active")
     notes: Mapped[str] = mapped_column(String(500), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class DeviceMaintenancePlan(Base):
+    __tablename__ = "device_maintenance_plans"
+    __table_args__ = (UniqueConstraint("device_id", name="uq_maintenance_plan_device"),)
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    device_id: Mapped[int] = mapped_column(ForeignKey("devices.id"), index=True)
+    branch_id: Mapped[int] = mapped_column(ForeignKey("branches.id"), index=True)
+    interval_days: Mapped[int] = mapped_column(Integer)
+    next_due_date: Mapped[date] = mapped_column(Date, index=True)
+    instructions: Mapped[str] = mapped_column(String(1000), default="")
+    active: Mapped[bool] = mapped_column(default=True, index=True)
+    updated_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+
+class MaintenanceRecord(Base):
+    __tablename__ = "device_maintenance_records"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    plan_id: Mapped[int] = mapped_column(ForeignKey("device_maintenance_plans.id"), index=True)
+    device_id: Mapped[int] = mapped_column(ForeignKey("devices.id"), index=True)
+    branch_id: Mapped[int] = mapped_column(ForeignKey("branches.id"), index=True)
+    completed_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    notes: Mapped[str] = mapped_column(String(1000), default="")
+    completed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    next_due_date: Mapped[date] = mapped_column(Date)
 
 
 class Repair(Base):
@@ -46,6 +72,16 @@ class DeviceInput(BaseModel):
     model: str = Field(default="", max_length=120)
     serial_number: str = Field(default="", max_length=120)
     notes: str = Field(default="", max_length=500)
+
+
+class MaintenancePlanInput(BaseModel):
+    interval_days: int = Field(ge=1, le=3650)
+    next_due_date: date
+    instructions: str = Field(default="", max_length=1000)
+
+
+class MaintenanceCompleteInput(BaseModel):
+    notes: str = Field(default="", max_length=1000)
 
 
 class RepairInput(BaseModel):
@@ -86,6 +122,102 @@ def create_device(data: DeviceInput, user: User = Depends(current_user), db: Ses
     db.commit()
     db.refresh(row)
     return {"id": row.id, "branch_id": row.branch_id, "name": row.name, "status": row.status}
+
+
+@router.get("/maintenance/due")
+def list_due_maintenance(branch_id: int = Query(ge=1, le=9),
+                          through_date: date | None = None,
+                          user: User = Depends(current_user), db: Session = Depends(get_db)):
+    equipment_access(user, branch_id, db)
+    cutoff = through_date or (datetime.now(ZoneInfo("Asia/Tehran")).date() + timedelta(days=30))
+    rows = db.execute(select(DeviceMaintenancePlan, Device.name).join(
+        Device, Device.id == DeviceMaintenancePlan.device_id).where(
+        DeviceMaintenancePlan.branch_id == branch_id,
+        DeviceMaintenancePlan.active.is_(True),
+        DeviceMaintenancePlan.next_due_date <= cutoff
+    ).order_by(DeviceMaintenancePlan.next_due_date, Device.name)).all()
+    return {"branch_id": branch_id, "through_date": cutoff.isoformat(),
+        "plans": [{"id": plan.id, "device_id": plan.device_id, "device_name": name,
+            "interval_days": plan.interval_days, "next_due_date": plan.next_due_date.isoformat(),
+            "overdue": plan.next_due_date < datetime.now(ZoneInfo("Asia/Tehran")).date(),
+            "instructions": plan.instructions} for plan, name in rows]}
+
+
+@router.get("/devices/{device_id}/maintenance")
+def get_device_maintenance(device_id: int, user: User = Depends(current_user),
+                           db: Session = Depends(get_db)):
+    device = db.get(Device, device_id)
+    if device is None:
+        raise HTTPException(status_code=404, detail="دستگاه پیدا نشد.")
+    equipment_access(user, device.branch_id, db)
+    plan = db.scalar(select(DeviceMaintenancePlan).where(
+        DeviceMaintenancePlan.device_id == device_id))
+    records = db.scalars(select(MaintenanceRecord).where(
+        MaintenanceRecord.device_id == device_id)
+        .order_by(MaintenanceRecord.completed_at.desc()).limit(50)).all()
+    return {"device_id": device_id,
+        "plan": None if plan is None else {"id": plan.id, "interval_days": plan.interval_days,
+            "next_due_date": plan.next_due_date.isoformat(), "instructions": plan.instructions,
+            "active": plan.active},
+        "records": [{"id": row.id, "notes": row.notes,
+            "completed_at": row.completed_at.isoformat(),
+            "next_due_date": row.next_due_date.isoformat()} for row in records]}
+
+
+@router.put("/devices/{device_id}/maintenance-plan")
+def set_maintenance_plan(device_id: int, data: MaintenancePlanInput,
+                         user: User = Depends(current_user), db: Session = Depends(get_db)):
+    device = db.get(Device, device_id)
+    if device is None:
+        raise HTTPException(status_code=404, detail="دستگاه پیدا نشد.")
+    equipment_access(user, device.branch_id, db)
+    if user.role not in {"owner", "branch_manager", "technician"}:
+        raise HTTPException(status_code=403, detail="تنظیم برنامه سرویس برای نقش شما مجاز نیست.")
+    plan = db.scalar(select(DeviceMaintenancePlan).where(
+        DeviceMaintenancePlan.device_id == device_id).with_for_update())
+    if plan is None:
+        plan = DeviceMaintenancePlan(device_id=device_id, branch_id=device.branch_id,
+            interval_days=data.interval_days, next_due_date=data.next_due_date,
+            instructions=data.instructions.strip(), updated_by=user.id)
+        db.add(plan)
+    else:
+        plan.interval_days = data.interval_days
+        plan.next_due_date = data.next_due_date
+        plan.instructions = data.instructions.strip()
+        plan.active = True
+        plan.updated_by = user.id
+        plan.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"id": plan.id, "device_id": device_id, "interval_days": plan.interval_days,
+        "next_due_date": plan.next_due_date.isoformat(), "active": plan.active}
+
+
+@router.post("/devices/{device_id}/maintenance/complete", status_code=201)
+def complete_maintenance(device_id: int, data: MaintenanceCompleteInput,
+                         user: User = Depends(current_user), db: Session = Depends(get_db)):
+    device = db.get(Device, device_id)
+    if device is None:
+        raise HTTPException(status_code=404, detail="دستگاه پیدا نشد.")
+    equipment_access(user, device.branch_id, db)
+    if user.role not in {"owner", "branch_manager", "technician"}:
+        raise HTTPException(status_code=403, detail="ثبت سرویس دوره‌ای برای نقش شما مجاز نیست.")
+    plan = db.scalar(select(DeviceMaintenancePlan).where(
+        DeviceMaintenancePlan.device_id == device_id,
+        DeviceMaintenancePlan.active.is_(True)).with_for_update())
+    if plan is None:
+        raise HTTPException(status_code=409, detail="برای این دستگاه برنامه سرویس فعال ثبت نشده است.")
+    today = datetime.now(ZoneInfo("Asia/Tehran")).date()
+    next_due = max(plan.next_due_date, today) + timedelta(days=plan.interval_days)
+    row = MaintenanceRecord(plan_id=plan.id, device_id=device_id,
+        branch_id=device.branch_id, completed_by=user.id,
+        notes=data.notes.strip(), next_due_date=next_due)
+    db.add(row)
+    plan.next_due_date = next_due
+    plan.updated_by = user.id
+    plan.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"id": row.id, "device_id": device_id,
+        "completed_at": row.completed_at.isoformat(), "next_due_date": next_due.isoformat()}
 
 
 @router.get("/devices/{device_id}/repairs")
