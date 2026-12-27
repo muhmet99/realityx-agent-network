@@ -1124,10 +1124,26 @@ def create_inventory_stocktake(data: InventoryStocktakeInput,
             counted_quantity=count.counted_quantity, difference=difference))
         if difference:
             movement_type = "in" if difference > 0 else "out"
-            db.add(InventoryMovement(item_id=item.id, branch_id=data.branch_id,
+            unit_cost = item.average_unit_cost_toman
+            movement = InventoryMovement(item_id=item.id, branch_id=data.branch_id,
                 created_by=user.id, movement_type=movement_type, quantity=abs(difference),
-                description=f"اصلاح انبارگردانی #{stocktake.id}"))
+                description=f"اصلاح انبارگردانی #{stocktake.id}")
+            db.add(movement)
             item.quantity = count.counted_quantity
+            if unit_cost > 0:
+                db.flush()
+                adjustment_value = abs(difference) * unit_cost
+                if difference < 0:
+                    lines = [("5200", "هزینه کسری/ضایعات انبار", adjustment_value, 0),
+                             ("1100", "کاهش موجودی کالا", 0, adjustment_value)]
+                else:
+                    lines = [("1100", "افزایش موجودی کالا", adjustment_value, 0),
+                             ("5200", "اصلاح مثبت موجودی", 0, adjustment_value)]
+                post_source_journal(db, branch_id=data.branch_id,
+                    entry_date=now.astimezone(ZoneInfo("Asia/Tehran")).date(),
+                    description=f"اثر مالی انبارگردانی #{stocktake.id}",
+                    created_by=user.id, source_key=f"stocktake:{stocktake.id}:item:{item.id}",
+                    lines=lines)
             if item.quantity == 0:
                 item.average_unit_cost_toman = 0
             item.updated_at = now
