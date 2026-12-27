@@ -211,14 +211,14 @@ private fun createFinancialReportPdf(report: JSONObject, startDate: String, endD
     val paint = TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
         textSize = 12f
         color = android.graphics.Color.BLACK
-        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.NORMAL)
     }
     val pageWidth = 595
     val pageHeight = 842
     val margin = 42
     val contentWidth = pageWidth - margin * 2
-    val layout = StaticLayout.Builder.obtain(lines.joinToString("\\n"), 0,
-        lines.joinToString("\\n").length, paint, contentWidth)
+    val reportText = lines.joinToString("\n")
+    val layout = StaticLayout.Builder.obtain(reportText, 0, reportText.length, paint, contentWidth)
         .setAlignment(AndroidTextLayout.Alignment.ALIGN_OPPOSITE)
         .setTextDirection(TextDirectionHeuristics.RTL)
         .setLineSpacing(5f, 1.15f)
