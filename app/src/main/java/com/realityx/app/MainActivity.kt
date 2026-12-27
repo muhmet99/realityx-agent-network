@@ -2871,6 +2871,8 @@ private fun AccountScreen(padding: PaddingValues, status: String, apiUrl: String
                 Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(if (apiUrl.isBlank()) "آدرس سرور ثبت نشده" else apiUrl, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("نسخه مهدیار: ${BuildConfig.VERSION_NAME} • کد ${BuildConfig.VERSION_CODE}",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Button(onClick = onLogout, modifier = Modifier.fillMaxWidth()) { Text("خروج امن از حساب") }
             }
         }
