@@ -6,7 +6,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-realityx_n8n}
       POSTGRES_USER: ${POSTGRES_USER:-realityx}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
-    volumes: [ "n8n_postgres:/var/lib/postgresql/data" ]
+    volumes: ["n8n_postgres:/var/lib/postgresql/data"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-realityx} -d ${POSTGRES_DB:-realityx_n8n}"]
       interval: 10s
@@ -26,9 +26,6 @@ services:
       DB_POSTGRESDB_USER: ${POSTGRES_USER:-realityx}
       DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?Set N8N_ENCRYPTION_KEY in .env}
-      N8N_BASIC_AUTH_ACTIVE: "true"
-      N8N_BASIC_AUTH_USER: ${N8N_BASIC_AUTH_USER:-realityx-admin}
-      N8N_BASIC_AUTH_PASSWORD: ${N8N_BASIC_AUTH_PASSWORD:?Set N8N_BASIC_AUTH_PASSWORD in .env}
       N8N_HOST: ${N8N_HOST:-localhost}
       N8N_PORT: 5678
       N8N_PROTOCOL: ${N8N_PROTOCOL:-http}
@@ -46,6 +43,7 @@ services:
       REALITYX_DATA_DIR: /app/data
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
+      N8N_WEBHOOK_BASE_URL: http://n8n:5678
       REALITYX_ALLOWED_ORIGINS: ${REALITYX_ALLOWED_ORIGINS:-http://localhost:8000}
     volumes: ["realityx_data:/app/data"]
   ollama:
