@@ -88,14 +88,9 @@ class TaskCreate(BaseModel):
 
 @app.get("/health")
 def health():
-    if not DATABASE_URL:
-        return {"ok": False, "database": "not_configured"}
-    try:
-        with db() as conn:
-            conn.execute("SELECT 1")
-        return {"ok": True, "database": "connected"}
-    except HTTPException:
-        return {"ok": False, "database": "unavailable"}
+    with db() as conn:
+        conn.execute("SELECT 1")
+    return {"ok": True, "database": "connected"}
 
 
 @app.post("/v1/users", dependencies=[Depends(require_token)])
