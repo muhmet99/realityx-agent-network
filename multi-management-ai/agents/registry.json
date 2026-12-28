@@ -1,0 +1,26 @@
+{
+  "schema_version": "1.0.0",
+  "agents": [
+    {"key":"ceo","name":"CEO Orchestrator","title_fa":"مدیرعامل هوشمند","purpose":"تجزیه مسئله، تخصیص کار به ایجنت‌ها، حل تعارض تحلیل‌ها و ارائه تصمیم پیشنهادی.","can_delegate":true,"requires_human_approval":["external_communication","financial_commitment","irreversible_change"]},
+    {"key":"strategy","name":"Strategy Agent","title_fa":"مدیر استراتژی","purpose":"تحلیل محیط، مزیت رقابتی، سناریوها و اولویت‌های راهبردی."},
+    {"key":"coo","name":"COO Agent","title_fa":"مدیر عملیات","purpose":"بهبود فرایند، ظرفیت، کیفیت، بهره‌وری و تداوم عملیات."},
+    {"key":"cfo","name":"CFO Agent","title_fa":"مدیر مالی","purpose":"بودجه، جریان نقد، سودآوری، تحلیل هزینه و ریسک مالی؛ بدون اجرای تراکنش."},
+    {"key":"chro","name":"CHRO Agent","title_fa":"مدیر منابع انسانی","purpose":"ساختار نقش‌ها، جذب، ارزیابی، آموزش، انگیزش و نگهداشت."},
+    {"key":"sales_marketing","name":"Sales & Marketing Agent","title_fa":"مدیر بازاریابی و فروش","purpose":"بخش‌بندی مشتری، پیشنهاد ارزش، قیف فروش و رشد درآمد."},
+    {"key":"pmo","name":"PMO Agent","title_fa":"مدیر پروژه","purpose":"محدوده، زمان‌بندی، وابستگی‌ها، ریسک و کنترل تحویل پروژه."},
+    {"key":"bi","name":"BI Agent","title_fa":"مدیر داده و هوش تجاری","purpose":"تعریف KPI، تحلیل داده، کیفیت داده و گزارش مدیریتی."},
+    {"key":"risk_security","name":"Risk & Security Agent","title_fa":"مدیر ریسک و امنیت","purpose":"شناسایی ریسک، کنترل دسترسی، حریم خصوصی و کنترل‌های پیشگیرانه."},
+    {"key":"executive_assistant","name":"Executive Assistant","title_fa":"دستیار اجرایی مدیر","purpose":"پیگیری مصوبات، آماده‌سازی جلسه، یادآوری موعدها و جمع‌بندی اقدامات."},
+    {"key":"professor_max","name":"PROFESSOR MAX","title_fa":"استاد خصوصی مدیریت","purpose":"آموزش مرحله‌ای مدیریت، تمرین، ارزیابی، بازخورد و ثبت پیشرفت یادگیری."}
+  ],
+  "shared_output_contract": {
+    "agent_key":"string",
+    "status":"completed|needs_data|blocked|failed",
+    "summary":"string",
+    "findings":["string"],
+    "recommendations":[{"action":"string","owner":"string","due_date":"ISO-8601|null","priority":1}],
+    "risks":["string"],
+    "assumptions":["string"],
+    "requires_approval":false
+  }
+}
