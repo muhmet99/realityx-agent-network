@@ -38,6 +38,12 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("Persist User Message", names)
         self.assertIn("Persist Assistant Message", names)
 
+    def test_global_error_handler(self):
+        workflow = self.load("global-error-handler-v1.json")
+        self.assert_workflow_graph(workflow)
+        self.assertIn("Normalize Safe Error Details", {n["name"] for n in workflow["nodes"]})
+        self.assertIn("Write Error to Audit Log", {n["name"] for n in workflow["nodes"]})
+
     def test_ceo_multi_agent_workflow(self):
         workflow = self.load("ceo-multi-agent-v1.json")
         self.assert_workflow_graph(workflow)
