@@ -48,7 +48,10 @@ class WorkflowContractTests(unittest.TestCase):
         workflow = self.load("ceo-multi-agent-v1.json")
         self.assert_workflow_graph(workflow)
         self.assertIn("Run Specialist Agents", {n["name"] for n in workflow["nodes"]})
-        self.assertIn("CEO Final Synthesis", {n["name"] for n in workflow["nodes"]})
+        names = {n["name"] for n in workflow["nodes"]}
+        self.assertIn("CEO Final Synthesis", names)
+        self.assertIn("Record CEO Task", names)
+        self.assertIn("Persist CEO Task Result", names)
 
 
 if __name__ == "__main__":
