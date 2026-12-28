@@ -78,6 +78,11 @@ class LearningAttemptCreate(BaseModel):
     improvements: list[str] = Field(default_factory=list)
 
 
+class TaskUpdate(BaseModel):
+    status: str = Field(pattern="^(queued|running|blocked|completed|failed|cancelled)$")
+    result: dict[str, Any] = Field(default_factory=dict)
+
+
 class AuditEventCreate(BaseModel):
     event_type: str = Field(min_length=2, max_length=120)
     entity_type: str | None = Field(default=None, max_length=80)
@@ -320,3 +325,20 @@ def create_audit_event(payload: AuditEventCreate):
             (payload.event_type, payload.entity_type, payload.entity_id, Jsonb(payload.details)),
         ).fetchone()
     return {"id": row[0], "created_at": row[1]}
+
+
+
+@app.patch("/v1/tasks/{task_id}", dependencies=[Depends(require_token)])
+def update_task(task_id: UUID, payload: TaskUpdate):
+    with db() as conn:
+        row = conn.execute(
+            """UPDATE agent_tasks
+               SET status=%s, result=%s, updated_at=now()
+               WHERE id=%s
+               RETURNING id, assigned_agent, title, status, result, updated_at""",
+            (payload.status, Jsonb(payload.result), task_id),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Task not found")
+    return {"id": str(row[0]), "assigned_agent": row[1], "title": row[2],
+            "status": row[3], "result": row[4], "updated_at": row[5]}
