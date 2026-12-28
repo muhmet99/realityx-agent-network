@@ -21,6 +21,11 @@ class DatabaseContractTests(unittest.TestCase):
         lesson_numbers = [int(n) for n in re.findall(r"\n\((\d+),'", sql)]
         self.assertEqual(lesson_numbers, list(range(1, 25)))
 
+    def test_learning_completion_uses_actual_curriculum_length(self):
+        source = (ROOT / "backend" / "app" / "main.py").read_text(encoding="utf-8")
+        self.assertIn("MAX(all_lessons.lesson_number)", source)
+        self.assertIn("lesson[2]", source)
+
     def test_backend_exposes_learning_persistence(self):
         source = (ROOT / "backend" / "app" / "main.py").read_text(encoding="utf-8")
         for route in (
