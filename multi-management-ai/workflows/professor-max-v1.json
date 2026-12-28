@@ -85,7 +85,7 @@
         "sendBody": true,
         "contentType": "raw",
         "rawContentType": "application/json",
-        "body": "={{ JSON.stringify({ model: $env.GROQ_MODEL || 'llama-3.3-70b-versatile', temperature: 0.4, messages: [{ role: 'system', content: $('Validate and Build Prompt').item.json.system }, { role: 'user', content: $('Validate and Build Prompt').item.json.message }] }) }}",
+        "body": "={{ JSON.stringify({ model: $env.GROQ_MODEL || 'qwen/qwen3.8-27b', temperature: 0.4, messages: [{ role: 'system', content: $('Validate and Build Prompt').item.json.system }, { role: 'user', content: $('Validate and Build Prompt').item.json.message }] }) }}",
         "options": {
           "timeout": 60000
         }
