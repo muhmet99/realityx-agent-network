@@ -124,7 +124,7 @@
         "sendBody": true,
         "contentType": "raw",
         "rawContentType": "application/json",
-        "body": "={{ JSON.stringify({ model: $env.GROQ_MODEL || 'qwen/qwen3.8-27b', temperature: 0.4, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: $('Build Lesson Context').first().json.system }, { role: 'user', content: $('Build Lesson Context').first().json.message }] }) }}",
+        "body": "={{ JSON.stringify({ model: $env.GROQ_MODEL || 'qwen/qwen3.8-27b', temperature: 0.4, ...( $('Build Lesson Context').first().json.action === 'evaluate' ? { response_format: { type: 'json_object' } } : {} ), messages: [{ role: 'system', content: $('Build Lesson Context').first().json.system }, { role: 'user', content: $('Build Lesson Context').first().json.message }] }) }}",
         "options": {
           "timeout": 60000
         }
