@@ -2,7 +2,7 @@ import pathlib
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-WORKFLOW = ROOT.parent.parent / ".github" / "workflows" / "multi-management-supervisor.yml"
+WORKFLOW = ROOT.parent / ".github" / "workflows" / "multi-management-supervisor.yml"
 
 
 class MaintenanceSupervisorTests(unittest.TestCase):
