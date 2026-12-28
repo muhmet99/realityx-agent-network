@@ -51,7 +51,7 @@
         "sendBody": true,
         "contentType": "raw",
         "rawContentType": "application/json",
-        "body": "={{ JSON.stringify({ model: $env.GROQ_MODEL || 'llama-3.3-70b-versatile', temperature: 0.3, messages: [{ role: 'system', content: $json.system }, { role: 'user', content: $json.problem }] }) }}",
+        "body": "={{ JSON.stringify({ model: $env.GROQ_MODEL || 'qwen/qwen3.8-27b', temperature: 0.3, messages: [{ role: 'system', content: $json.system }, { role: 'user', content: $json.problem }] }) }}",
         "options": {
           "timeout": 60000
         }
@@ -98,7 +98,7 @@
         "sendBody": true,
         "contentType": "raw",
         "rawContentType": "application/json",
-        "body": "={{ JSON.stringify({ model: $env.GROQ_MODEL || 'llama-3.3-70b-versatile', temperature: 0.2, messages: [{ role: 'system', content: $json.system }, { role: 'user', content: $json.user_prompt }] }) }}",
+        "body": "={{ JSON.stringify({ model: $env.GROQ_MODEL || 'qwen/qwen3.8-27b', temperature: 0.2, messages: [{ role: 'system', content: $json.system }, { role: 'user', content: $json.user_prompt }] }) }}",
         "options": {
           "timeout": 60000
         }
