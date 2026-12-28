@@ -32,7 +32,11 @@ class WorkflowContractTests(unittest.TestCase):
     def test_professor_max_workflow(self):
         workflow = self.load("professor-max-v1.json")
         self.assert_workflow_graph(workflow)
-        self.assertIn("Ask Professor Max (Groq)", {n["name"] for n in workflow["nodes"]})
+        names = {n["name"] for n in workflow["nodes"]}
+        self.assertIn("Ask Professor Max (Groq)", names)
+        self.assertIn("Load Course Lessons", names)
+        self.assertIn("Persist User Message", names)
+        self.assertIn("Persist Assistant Message", names)
 
     def test_ceo_multi_agent_workflow(self):
         workflow = self.load("ceo-multi-agent-v1.json")
