@@ -1,0 +1,155 @@
+{
+  "name": "MULTI MANAGEMENT AI - PROFESSOR MAX v1",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "professor-max/chat",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "1d1b3c70-4c63-4d10-9001-000000000001",
+      "name": "Professor Max Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ],
+      "webhookId": "professor-max-chat-v1"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $json.body ?? $json;\\nconst message = String(body.message ?? '').trim();\\nconst userId = String(body.user_id ?? 'demo-user');\\nconst action = String(body.action ?? 'chat');\\nif (!message) { throw new Error('message is required'); }\\nif (message.length > 12000) { throw new Error('message exceeds 12000 characters'); }\\nconst system = `تو PROFESSOR MAX هستی؛ استاد خصوصی مدیریت به زبان فارسی. دقیق، صبور و جدی باش. پاسخ را متناسب با سطح یادگیرنده ارائه کن. اگر کاربر پاسخ تمرین داده، ابتدا ارزیابی منصفانه، سپس نقاط قوت، اشکالات، پاسخ بهتر و نمره از ۱۰۰ را بده. اگر درخواست آموزش دارد، درس کوتاه، مثال واقعی، یک تمرین و یک سؤال ارائه کن. اشتباه را تأیید نکن. ادعای ذخیره در حافظه نکن مگر واقعاً انجام شده باشد. خروجی فقط متن فارسی روشن باشد.`;\\nreturn [{json:{user_id:userId,action,message,system}}];"
+      },
+      "id": "1d1b3c70-4c63-4d10-9001-000000000002",
+      "name": "Validate and Build Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.GROQ_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ model: $env.GROQ_MODEL || 'llama-3.3-70b-versatile', temperature: 0.4, messages: [{ role: 'system', content: $('Validate and Build Prompt').item.json.system }, { role: 'user', content: $('Validate and Build Prompt').item.json.message }] }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "1d1b3c70-4c63-4d10-9001-000000000003",
+      "name": "Ask Professor Max (Groq)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $json;\\nconst answer = response.choices?.[0]?.message?.content;\\nif (!answer) { throw new Error('AI provider returned an empty response'); }\\nconst input = $('Validate and Build Prompt').item.json;\\nreturn [{json:{ok:true,agent:'PROFESSOR_MAX',user_id:input.user_id,action:input.action,answer,model:response.model ?? null,usage:response.usage ?? null,warning:'Conversation persistence will be enabled in the next workflow iteration.'}}];"
+      },
+      "id": "1d1b3c70-4c63-4d10-9001-000000000004",
+      "name": "Format Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "1d1b3c70-4c63-4d10-9001-000000000005",
+      "name": "Return Answer",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1200,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Professor Max Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate and Build Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate and Build Prompt": {
+      "main": [
+        [
+          {
+            "node": "Ask Professor Max (Groq)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask Professor Max (Groq)": {
+      "main": [
+        [
+          {
+            "node": "Format Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Response": {
+      "main": [
+        [
+          {
+            "node": "Return Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true
+  },
+  "versionId": "00000000-0000-4000-8000-000000000001",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}
