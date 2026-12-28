@@ -20,6 +20,7 @@
 - [x] FastAPI backend با health check، bearer-token داخلی، کاربران، گفتگوها، پیام‌ها، پیشرفت آموزشی و وظایف
 - [x] Workflow PROFESSOR MAX؛ پیام کاربر و پاسخ استاد در PostgreSQL ذخیره می‌شوند
 - [x] Workflow مدیرعامل؛ ۹ تحلیل تخصصی و جمع‌بندی نهایی CEO
+- [x] Workflow سراسری مدیریت خطا و ثبت رخدادهای پالایش‌شده در Audit Log
 - [x] رجیستری ۱۱ نقش تخصصی و قرارداد خروجی مشترک
 - [x] مستندات API، استاد و CEO
 - [x] آزمون قرارداد Workflow و GitHub Actions برای اعتبارسنجی JSON و compile کد Backend
