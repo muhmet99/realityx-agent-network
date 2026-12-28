@@ -68,6 +68,16 @@ class ProgressUpdate(BaseModel):
     status: str = Field(default="in_progress", pattern="^(not_started|in_progress|completed|paused)$")
 
 
+class LearningAttemptCreate(BaseModel):
+    user_id: UUID
+    lesson_id: UUID
+    answer: str = Field(min_length=1, max_length=20000)
+    score: float = Field(ge=0, le=100)
+    feedback: str = Field(min_length=1, max_length=12000)
+    strengths: list[str] = Field(default_factory=list)
+    improvements: list[str] = Field(default_factory=list)
+
+
 class TaskCreate(BaseModel):
     assigned_agent: str = Field(min_length=2, max_length=80)
     task_type: str = Field(min_length=2, max_length=80)
@@ -200,3 +210,99 @@ def list_tasks(status: str | None = None, limit: int = Query(default=50, ge=1, l
         {"id": str(r[0]), "assigned_agent": r[1], "task_type": r[2], "title": r[3], "status": r[4], "priority": r[5], "created_at": r[6]}
         for r in rows
     ]}
+
+
+
+@app.get("/v1/learning/courses", dependencies=[Depends(require_token)])
+def list_learning_courses():
+    with db() as conn:
+        rows = conn.execute(
+            """SELECT c.course_key, c.title, c.description, c.level,
+                      COUNT(l.id) AS lesson_count
+               FROM learning_courses c
+               LEFT JOIN learning_lessons l ON l.course_id=c.id
+               WHERE c.published=true
+               GROUP BY c.id ORDER BY c.title"""
+        ).fetchall()
+    return {"items": [
+        {"course_key": r[0], "title": r[1], "description": r[2], "level": r[3], "lesson_count": r[4]}
+        for r in rows
+    ]}
+
+
+@app.get("/v1/learning/courses/{course_key}/lessons", dependencies=[Depends(require_token)])
+def list_course_lessons(course_key: str):
+    with db() as conn:
+        rows = conn.execute(
+            """SELECT l.id, l.lesson_number, l.title, l.objectives,
+                      l.lesson_content, l.exercise, l.rubric
+               FROM learning_lessons l
+               JOIN learning_courses c ON c.id=l.course_id
+               WHERE c.course_key=%s AND c.published=true
+               ORDER BY l.lesson_number""",
+            (course_key,),
+        ).fetchall()
+    return {"items": [
+        {"id": str(r[0]), "lesson_number": r[1], "title": r[2], "objectives": r[3],
+         "lesson_content": r[4], "exercise": r[5], "rubric": r[6]}
+        for r in rows
+    ]}
+
+
+@app.get("/v1/learning/progress/{user_id}", dependencies=[Depends(require_token)])
+def get_learning_progress(user_id: UUID):
+    with db() as conn:
+        rows = conn.execute(
+            """SELECT c.course_key, c.title, p.current_lesson_number,
+                      p.mastery_level, p.status, p.last_activity_at
+               FROM learning_progress p
+               JOIN learning_courses c ON c.id=p.course_id
+               WHERE p.user_id=%s ORDER BY p.last_activity_at DESC""",
+            (user_id,),
+        ).fetchall()
+    return {"items": [
+        {"course_key": r[0], "title": r[1], "current_lesson_number": r[2],
+         "mastery_level": float(r[3]), "status": r[4], "last_activity_at": r[5]}
+        for r in rows
+    ]}
+
+
+@app.post("/v1/learning/attempts", dependencies=[Depends(require_token)])
+def save_learning_attempt(payload: LearningAttemptCreate):
+    with db() as conn:
+        lesson = conn.execute(
+            """SELECT course_id, lesson_number
+               FROM learning_lessons WHERE id=%s""",
+            (payload.lesson_id,),
+        ).fetchone()
+        if not lesson:
+            raise HTTPException(status_code=404, detail="Lesson not found")
+        attempt = conn.execute(
+            """INSERT INTO learning_attempts
+                 (user_id, lesson_id, answer, score, feedback, strengths, improvements, evaluated_at)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,now())
+               RETURNING id, created_at""",
+            (payload.user_id, payload.lesson_id, payload.answer, payload.score,
+             payload.feedback, Jsonb(payload.strengths), Jsonb(payload.improvements)),
+        ).fetchone()
+        next_lesson = min(lesson[1] + 1, 24) if payload.score >= 70 else lesson[1]
+        status = "completed" if lesson[1] >= 24 and payload.score >= 70 else "in_progress"
+        progress = conn.execute(
+            """INSERT INTO learning_progress
+                 (user_id, course_id, current_lesson_number, mastery_level, status, last_activity_at)
+               VALUES (%s,%s,%s,%s,%s,now())
+               ON CONFLICT (user_id, course_id) DO UPDATE SET
+                 current_lesson_number=GREATEST(learning_progress.current_lesson_number, EXCLUDED.current_lesson_number),
+                 mastery_level=GREATEST(learning_progress.mastery_level, EXCLUDED.mastery_level),
+                 status=CASE WHEN learning_progress.status='completed' THEN 'completed'
+                             WHEN EXCLUDED.status='completed' THEN 'completed'
+                             ELSE 'in_progress' END,
+                 last_activity_at=now()
+               RETURNING current_lesson_number, mastery_level, status""",
+            (payload.user_id, lesson[0], next_lesson, payload.score, status),
+        ).fetchone()
+    return {
+        "attempt_id": str(attempt[0]), "created_at": attempt[1],
+        "progress": {"current_lesson_number": progress[0],
+                     "mastery_level": float(progress[1]), "status": progress[2]},
+    }
