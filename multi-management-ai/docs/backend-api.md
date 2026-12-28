@@ -26,6 +26,7 @@ Do not commit real credentials. The Compose file supplies these settings from th
 | POST | `/v1/audit-events` | Append a sanitized operational or error event |
 | POST | `/v1/tasks` | Queue an agent task |
 | GET | `/v1/tasks` | List tasks, optionally by status |
+| PATCH | `/v1/tasks/{task_id}` | Update task status and persist result |
 
 All `/v1` routes require bearer authentication. Health is intentionally unauthenticated for container health checks.
 
