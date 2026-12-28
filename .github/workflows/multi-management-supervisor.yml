@@ -1,0 +1,91 @@
+name: MULTI MANAGEMENT AI maintenance supervisor
+
+on:
+  schedule:
+    - cron: "15 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: multi-management-supervisor
+  cancel-in-progress: false
+
+jobs:
+  inspect-and-verify:
+    name: Inspect project and verify contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout trusted default branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run project contract tests
+        id: tests
+        continue-on-error: true
+        run: python -m unittest discover -s multi-management-ai/tests -v
+
+      - name: Compile backend
+        id: compile
+        continue-on-error: true
+        run: python -m compileall -q multi-management-ai/backend/app
+
+      - name: Validate deployment configuration
+        id: compose
+        continue-on-error: true
+        working-directory: multi-management-ai
+        run: |
+          cp config/.env.example .env
+          docker compose config --quiet
+
+      - name: Create maintenance report
+        if: always()
+        env:
+          TEST_OUTCOME: ${{ steps.tests.outcome }}
+          COMPILE_OUTCOME: ${{ steps.compile.outcome }}
+          COMPOSE_OUTCOME: ${{ steps.compose.outcome }}
+          EVENT_NAME: ${{ github.event_name }}
+          COMMIT_SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          mkdir -p multi-management-ai/reports
+          {
+            echo "# MULTI MANAGEMENT AI — Maintenance report"
+            echo
+            echo "- Trigger: ${EVENT_NAME}"
+            echo "- Commit: ${COMMIT_SHA}"
+            echo "- Run: ${RUN_URL}"
+            echo "- Contract tests: ${TEST_OUTCOME:-not-run}"
+            echo "- Backend compile: ${COMPILE_OUTCOME:-not-run}"
+            echo "- Compose validation: ${COMPOSE_OUTCOME:-not-run}"
+            echo
+            echo "This supervisor performs read-only verification. It does not modify source code, create commits, deploy services, or call paid AI APIs."
+          } > multi-management-ai/reports/maintenance-report.md
+
+      - name: Upload maintenance report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: multi-management-maintenance-report-${{ github.run_number }}
+          path: multi-management-ai/reports/maintenance-report.md
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Fail if any verification failed
+        if: always()
+        env:
+          TEST_OUTCOME: ${{ steps.tests.outcome }}
+          COMPILE_OUTCOME: ${{ steps.compile.outcome }}
+          COMPOSE_OUTCOME: ${{ steps.compose.outcome }}
+        run: |
+          test "${TEST_OUTCOME}" = "success"
+          test "${COMPILE_OUTCOME}" = "success"
+          test "${COMPOSE_OUTCOME}" = "success"
