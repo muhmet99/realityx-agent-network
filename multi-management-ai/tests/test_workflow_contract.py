@@ -41,6 +41,15 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("Load Course Lessons", names)
         self.assertIn("Persist User Message", names)
         self.assertIn("Persist Assistant Message", names)
+        self.assertIn("Is Evaluation?", names)
+        self.assertIn("Save Learning Attempt and Progress", names)
+        self.assertIn("/v1/learning/attempts", json.dumps(workflow))
+
+    def test_professor_evaluation_is_persisted(self):
+        workflow = self.load("professor-max-v1.json")
+        self.assertIn("Save Learning Attempt and Progress", {n["name"] for n in workflow["nodes"]})
+        self.assertIn("conversation_id", json.dumps(workflow))
+        self.assertIn("evaluation", json.dumps(workflow))
 
     def test_global_error_handler(self):
         workflow = self.load("global-error-handler-v1.json")
