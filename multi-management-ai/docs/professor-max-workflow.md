@@ -34,15 +34,27 @@ POST to `/webhook/professor-max/chat`:
 ```json
 {
   "conversation_id": "RETURNED_CONVERSATION_UUID",
+  "course_key": "management-foundations-fa",
+  "lesson_number": 1,
   "action": "lesson",
-  "message": "مدیریت چیست؟ از پایه آموزش بده."
+  "message": "درس را شروع کن و بعد از آموزش از من سؤال بپرس."
 }
 ```
 
-The workflow validates the conversation UUID, stores the learner message, calls Groq, stores the assistant answer, and returns the answer with the conversation ID.
+The workflow:
+1. Validates the conversation and lesson number.
+2. Loads the selected lesson from the 24-lesson PostgreSQL curriculum.
+3. Adds the lesson objectives, source content, exercise and rubric to the Professor Max prompt.
+4. Persists the learner message.
+5. Calls the configured Groq model.
+6. Persists the assistant answer and lesson metadata.
+7. Returns the answer and lesson reference.
+
+Use `action=evaluate` when submitting an answer for assessment. The backend exposes `POST /v1/learning/attempts` for storing an evaluated score and updating progress, but automatic extraction and submission of that score from the AI response is not yet wired into this workflow.
 
 ## Current limitations
 - Conversation messages are persisted by this workflow.
-- Learning lesson scores and course progress are supported by the backend API but are not yet automatically extracted and saved by this workflow.
+- Responses are grounded in the saved 24-lesson curriculum.
+- Assessment and progress persistence endpoints exist, but automatic score extraction and saving remain to be connected.
 - Authentication is currently a shared internal bearer token; production multi-user authentication and role-based authorization remain future work.
 - No live n8n execution has been claimed. Import and runtime testing require an n8n instance.
