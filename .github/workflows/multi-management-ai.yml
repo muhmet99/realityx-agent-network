@@ -5,6 +5,7 @@ on:
     paths:
       - "multi-management-ai/**"
       - ".github/workflows/multi-management-ai.yml"
+      - ".github/workflows/multi-management-supervisor.yml"
   pull_request:
     paths:
       - "multi-management-ai/**"
