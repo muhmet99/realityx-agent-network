@@ -69,7 +69,8 @@ class ProgressUpdate(BaseModel):
 
 
 class LearningAttemptCreate(BaseModel):
-    user_id: UUID
+    user_id: UUID | None = None
+    conversation_id: UUID | None = None
     lesson_id: UUID
     answer: str = Field(min_length=1, max_length=20000)
     score: float = Field(ge=0, le=100)
@@ -276,7 +277,17 @@ def get_learning_progress(user_id: UUID):
 
 @app.post("/v1/learning/attempts", dependencies=[Depends(require_token)])
 def save_learning_attempt(payload: LearningAttemptCreate):
+    if payload.user_id is None and payload.conversation_id is None:
+        raise HTTPException(status_code=400, detail="user_id or conversation_id is required")
     with db() as conn:
+        user_id = payload.user_id
+        if payload.conversation_id is not None:
+            conversation = conn.execute("SELECT user_id FROM conversations WHERE id=%s", (payload.conversation_id,)).fetchone()
+            if not conversation:
+                raise HTTPException(status_code=404, detail="Conversation not found")
+            if user_id is not None and user_id != conversation[0]:
+                raise HTTPException(status_code=403, detail="Conversation does not belong to user")
+            user_id = conversation[0]
         lesson = conn.execute(
             """SELECT course_id, lesson_number
                FROM learning_lessons WHERE id=%s""",
@@ -289,7 +300,7 @@ def save_learning_attempt(payload: LearningAttemptCreate):
                  (user_id, lesson_id, answer, score, feedback, strengths, improvements, evaluated_at)
                VALUES (%s,%s,%s,%s,%s,%s,%s,now())
                RETURNING id, created_at""",
-            (payload.user_id, payload.lesson_id, payload.answer, payload.score,
+            (user_id, payload.lesson_id, payload.answer, payload.score,
              payload.feedback, Jsonb(payload.strengths), Jsonb(payload.improvements)),
         ).fetchone()
         next_lesson = min(lesson[1] + 1, 24) if payload.score >= 70 else lesson[1]
@@ -306,7 +317,7 @@ def save_learning_attempt(payload: LearningAttemptCreate):
                              ELSE 'in_progress' END,
                  last_activity_at=now()
                RETURNING current_lesson_number, mastery_level, status""",
-            (payload.user_id, lesson[0], next_lesson, payload.score, status),
+            (user_id, lesson[0], next_lesson, payload.score, status),
         ).fetchone()
     return {
         "attempt_id": str(attempt[0]), "created_at": attempt[1],
