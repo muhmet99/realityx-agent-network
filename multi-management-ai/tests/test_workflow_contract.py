@@ -1,0 +1,45 @@
+import json
+import pathlib
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+WORKFLOWS = ROOT / "workflows"
+
+
+class WorkflowContractTests(unittest.TestCase):
+    def load(self, filename):
+        with (WORKFLOWS / filename).open(encoding="utf-8") as handle:
+            return json.load(handle)
+
+    def assert_workflow_graph(self, workflow):
+        self.assertTrue(workflow.get("name"))
+        nodes = workflow.get("nodes", [])
+        self.assertGreaterEqual(len(nodes), 4)
+        names = {node["name"] for node in nodes}
+        self.assertEqual(len(names), len(nodes), "node names must be unique")
+        self.assertTrue(any(node["type"] == "n8n-nodes-base.webhook" for node in nodes))
+        self.assertTrue(any(node["type"] == "n8n-nodes-base.respondToWebhook" for node in nodes))
+        for source, outputs in workflow.get("connections", {}).items():
+            self.assertIn(source, names, f"unknown connection source: {source}")
+            for channel in outputs.values():
+                for branch in channel:
+                    for edge in branch:
+                        self.assertIn(edge["node"], names, f"unknown connection target: {edge['node']}")
+        serialized = json.dumps(workflow)
+        self.assertNotIn("gsk_", serialized, "real Groq keys must never be committed")
+        self.assertNotIn("Bearer ey", serialized, "real bearer tokens must never be committed")
+
+    def test_professor_max_workflow(self):
+        workflow = self.load("professor-max-v1.json")
+        self.assert_workflow_graph(workflow)
+        self.assertIn("Ask Professor Max (Groq)", {n["name"] for n in workflow["nodes"]})
+
+    def test_ceo_multi_agent_workflow(self):
+        workflow = self.load("ceo-multi-agent-v1.json")
+        self.assert_workflow_graph(workflow)
+        self.assertIn("Run Specialist Agents", {n["name"] for n in workflow["nodes"]})
+        self.assertIn("CEO Final Synthesis", {n["name"] for n in workflow["nodes"]})
+
+
+if __name__ == "__main__":
+    unittest.main()
