@@ -1,28 +1,48 @@
 # PROFESSOR MAX - Workflow v1
 
-## Import
-1. Open n8n.
-2. Choose **Import from File** and select `workflows/professor-max-v1.json`.
-3. Ensure `GROQ_API_KEY` is available to the n8n process and set `GROQ_MODEL` if desired.
-4. For this workflow, environment access in nodes must be enabled. The Compose file sets `N8N_BLOCK_ENV_ACCESS_IN_NODE=false`; review the security implications and do not expose the n8n editor publicly without authentication and HTTPS.
-5. Activate the workflow only after testing with a non-sensitive sample.
+## Import and configuration
+1. Import `workflows/professor-max-v1.json` into n8n.
+2. Configure `GROQ_API_KEY`, `GROQ_MODEL`, `BACKEND_URL`, and `INTERNAL_API_TOKEN` in the n8n runtime environment.
+3. In Docker Compose, `BACKEND_URL` is set to the internal service address `http://backend:8000`.
+4. Ensure the backend API and PostgreSQL are healthy before activating this workflow.
+5. Keep the workflow inactive until manually tested with non-sensitive sample data.
 
-## Request
-POST to the webhook path `/webhook/professor-max/chat`:
+## Bootstrap a learner conversation
+First create a learner using the protected backend API:
+
+```http
+POST /v1/users
+Authorization: Bearer YOUR_INTERNAL_API_TOKEN
+Content-Type: application/json
+
+{"display_name":"Demo Learner","email":"learner@example.invalid","role":"student"}
+```
+
+Use the returned user UUID to create a conversation:
+
+```http
+POST /v1/conversations
+Authorization: Bearer YOUR_INTERNAL_API_TOKEN
+Content-Type: application/json
+
+{"user_id":"RETURNED_USER_UUID","agent_key":"professor_max","title":"مسیر یادگیری مدیریت"}
+```
+
+## Chat request
+POST to `/webhook/professor-max/chat`:
 
 ```json
 {
-  "user_id": "demo-user",
+  "conversation_id": "RETURNED_CONVERSATION_UUID",
   "action": "lesson",
   "message": "مدیریت چیست؟ از پایه آموزش بده."
 }
 ```
 
-## Response
-Returns `ok`, agent name, user ID, generated Persian answer, provider model and token usage.
+The workflow validates the conversation UUID, stores the learner message, calls Groq, stores the assistant answer, and returns the answer with the conversation ID.
 
 ## Current limitations
-- This first workflow calls Groq and returns an answer.
-- It does not yet write messages or grades to PostgreSQL; durable learning progress is a subsequent implementation step.
+- Conversation messages are persisted by this workflow.
+- Learning lesson scores and course progress are supported by the backend API but are not yet automatically extracted and saved by this workflow.
+- Authentication is currently a shared internal bearer token; production multi-user authentication and role-based authorization remain future work.
 - No live n8n execution has been claimed. Import and runtime testing require an n8n instance.
-- Keep API keys in deployment environment variables, never in exported workflow JSON or Git.
