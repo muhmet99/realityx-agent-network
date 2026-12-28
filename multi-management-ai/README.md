@@ -62,6 +62,7 @@
 در این پوشه، `.env.example` را به `.env` کپی کنید، مقادیر محرمانه را روی میزبان تنظیم کنید و سپس `docker compose up -d --build` را اجرا کنید. اجرای این دستورات هنوز انجام نشده است.
 
 ## اسناد
+- [فهرست Workflowها و ترتیب Import](workflows/README.md)
 - [معماری](docs/architecture.md)
 - [Backend API](docs/backend-api.md)
 - [راهنمای PROFESSOR MAX](docs/professor-max-workflow.md)
