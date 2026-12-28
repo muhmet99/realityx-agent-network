@@ -14,11 +14,15 @@ class WorkflowContractTests(unittest.TestCase):
     def assert_workflow_graph(self, workflow):
         self.assertTrue(workflow.get("name"))
         nodes = workflow.get("nodes", [])
-        self.assertGreaterEqual(len(nodes), 4)
         names = {node["name"] for node in nodes}
         self.assertEqual(len(names), len(nodes), "node names must be unique")
-        self.assertTrue(any(node["type"] == "n8n-nodes-base.webhook" for node in nodes))
-        self.assertTrue(any(node["type"] == "n8n-nodes-base.respondToWebhook" for node in nodes))
+        is_error_workflow = any(node["type"] == "n8n-nodes-base.errorTrigger" for node in nodes)
+        if is_error_workflow:
+            self.assertGreaterEqual(len(nodes), 2)
+        else:
+            self.assertGreaterEqual(len(nodes), 4)
+            self.assertTrue(any(node["type"] == "n8n-nodes-base.webhook" for node in nodes))
+            self.assertTrue(any(node["type"] == "n8n-nodes-base.respondToWebhook" for node in nodes))
         for source, outputs in workflow.get("connections", {}).items():
             self.assertIn(source, names, f"unknown connection source: {source}")
             for channel in outputs.values():
