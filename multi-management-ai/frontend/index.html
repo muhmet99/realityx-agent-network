@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101827">
+<title>MULTI MANAGEMENT AI | اتاق فرمان</title>
+<style>
+:root{--bg:#0b1220;--panel:#121d2e;--panel2:#172438;--line:#26364d;--text:#edf3fb;--muted:#91a2b9;--cyan:#5ed6cf;--blue:#79a9ff;--amber:#f5c46b;--green:#73d6a0;--red:#f18a8a}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 85% 0%,#18304a 0,transparent 28%),var(--bg);color:var(--text);font-family:Tahoma,Arial,sans-serif;line-height:1.7}
+button{font:inherit}.shell{display:grid;grid-template-columns:250px 1fr;min-height:100vh}.side{background:#0d1726;border-left:1px solid var(--line);padding:24px 16px}.brand{display:flex;align-items:center;gap:12px;margin:0 0 28px}.mark{width:42px;height:42px;border-radius:13px;background:linear-gradient(135deg,#62ded1,#5389ff);display:grid;place-items:center;color:#071321;font-weight:900;font-size:20px}.brand b{display:block;font-size:14px;letter-spacing:.5px}.brand small{color:var(--muted);font-size:10px}.nav-label{font-size:10px;color:#72859e;margin:22px 10px 8px}.nav button{width:100%;display:flex;align-items:center;gap:11px;text-align:right;border:0;background:transparent;color:#aebdd0;padding:11px 12px;border-radius:10px;cursor:pointer;margin:3px 0}.nav button.active,.nav button:hover{background:#1b2b41;color:#fff}.nav .ico{width:22px;text-align:center;color:var(--cyan)}.side-foot{margin-top:40px;padding:13px;border:1px solid var(--line);border-radius:12px;color:var(--muted);font-size:11px}.main{padding:28px 32px;max-width:1600px;width:100%;margin:auto}.top{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:25px}.eyebrow{color:var(--cyan);font-size:11px;letter-spacing:1px}.top h1{font-size:24px;margin:4px 0}.sub{color:var(--muted);font-size:12px}.top-actions{display:flex;align-items:center;gap:10px}.pill{border:1px solid #66512a;background:#342b1c;color:var(--amber);border-radius:30px;padding:6px 12px;font-size:10px}.avatar{width:38px;height:38px;border-radius:50%;background:#29415d;display:grid;place-items:center;font-weight:bold}.grid{display:grid;gap:15px}.kpis{grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:17px}.panel{background:linear-gradient(145deg,#142136,#111b2b);border:1px solid var(--line);border-radius:15px;padding:18px;min-width:0}.kpi .label{font-size:11px;color:var(--muted)}.kpi .value{font-size:27px;font-weight:800;margin:8px 0 3px}.delta{font-size:10px;color:var(--green)}.layout{grid-template-columns:1.35fr .85fr;align-items:start}.panel-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}.panel-head h2{font-size:14px;margin:0}.muted{color:var(--muted);font-size:11px}.status{font-size:10px;padding:4px 8px;border-radius:20px;background:#1d3b34;color:var(--green)}.brief{border-right:3px solid var(--cyan);padding:4px 14px 5px 0}.brief h3{font-size:16px;margin:0 0 8px}.brief p{font-size:12px;color:#b8c7d9;margin:0}.list{display:grid;gap:10px}.agent{display:flex;align-items:center;gap:10px;padding:10px;background:#101b2b;border:1px solid #203148;border-radius:11px}.agent-icon{width:34px;height:34px;border-radius:10px;background:#20374c;color:var(--cyan);display:grid;place-items:center;font-size:12px;font-weight:bold}.agent-info{flex:1;min-width:0}.agent-info b{font-size:11px;display:block}.agent-info small{font-size:10px;color:var(--muted)}.dot{width:7px;height:7px;border-radius:50%;background:var(--green)}.tasks{margin-top:15px}.task{display:grid;grid-template-columns:1fr auto;gap:10px;padding:11px 0;border-bottom:1px solid #26364a}.task:last-child{border:0}.task b{font-size:11px}.task small{display:block;color:var(--muted);font-size:10px}.priority{font-size:10px;color:var(--amber)}.learning{margin-top:15px}.progress{height:7px;background:#27384d;border-radius:20px;overflow:hidden;margin:12px 0}.progress span{display:block;width:32%;height:100%;background:linear-gradient(90deg,#5ed6cf,#79a9ff);border-radius:20px}.lesson{display:flex;justify-content:space-between;align-items:center;gap:10px}.lesson b{font-size:12px}.lesson button{border:1px solid #3c6170;background:#17323c;color:var(--cyan);padding:7px 12px;border-radius:8px;font-size:10px}.footnote{margin-top:20px;color:#71849b;font-size:10px;text-align:center}
+@media(max-width:1000px){.kpis{grid-template-columns:repeat(2,1fr)}.layout{grid-template-columns:1fr}.main{padding:22px}}
+@media(max-width:680px){.shell{grid-template-columns:1fr}.side{border-left:0;border-bottom:1px solid var(--line);padding:12px}.brand{margin:0}.nav{display:flex;overflow:auto;gap:4px;margin-top:12px}.nav-label,.side-foot{display:none}.nav button{white-space:nowrap;width:auto;padding:8px 10px;font-size:11px}.main{padding:18px 13px}.top{align-items:flex-start}.top h1{font-size:19px}.top-actions .pill{display:none}.kpis{gap:9px}.panel{padding:14px}.kpi .value{font-size:23px}}
+</style>
+</head>
+<body>
+<div class="shell">
+<aside class="side">
+ <div class="brand"><div class="mark">M</div><div><b>MULTI MANAGEMENT AI</b><small>INTELLIGENT ORGANIZATION</small></div></div>
+ <div class="nav-label">فضای کاری</div>
+ <nav class="nav">
+  <button class="active"><span class="ico">◈</span> اتاق فرمان</button>
+  <button><span class="ico">◎</span> مدیرعامل هوشمند</button>
+  <button><span class="ico">◉</span> ایجنت‌های تخصصی</button>
+  <button><span class="ico">▤</span> وظایف و پروژه‌ها</button>
+  <button><span class="ico">▥</span> گزارش‌ها و KPI</button>
+  <button><span class="ico">✦</span> PROFESSOR MAX</button>
+  <button><span class="ico">⚙</span> تنظیمات</button>
+ </nav>
+ <div class="side-foot">نسخه نمایشی رابط کاربری<br>اتصال زنده به Backend هنوز فعال نشده است.</div>
+</aside>
+<main class="main">
+ <header class="top">
+  <div><div class="eyebrow">EXECUTIVE CONTROL CENTER</div><h1>اتاق فرمان مدیریت</h1><div class="sub">نمای کلی سازمان، عملکرد ایجنت‌ها و مسیر یادگیری</div></div>
+  <div class="top-actions"><span class="pill">● محیط نمایشی · داده آزمایشی</span><div class="avatar">مد</div></div>
+ </header>
+ <section class="grid kpis">
+  <div class="panel kpi"><div class="label">وظایف باز</div><div class="value">۱۲</div><div class="delta">۳ وظیفه با اولویت بالا</div></div>
+  <div class="panel kpi"><div class="label">ایجنت‌های تعریف‌شده</div><div class="value">۱۱</div><div class="delta">۹ متخصص + CEO + استاد</div></div>
+  <div class="panel kpi"><div class="label">تصمیم‌های در انتظار</div><div class="value">۰۳</div><div class="delta" style="color:var(--amber)">نیازمند بررسی مدیر</div></div>
+  <div class="panel kpi"><div class="label">پیشرفت دوره مدیریت</div><div class="value">۳۲٪</div><div class="delta">داده نمونه آموزشی</div></div>
+ </section>
+ <section class="grid layout">
+  <div>
+   <div class="panel">
+    <div class="panel-head"><h2>خلاصه مدیرعامل</h2><span class="status">نمونه تحلیل</span></div>
+    <div class="brief"><h3>سناریو: افت فروش در سه ماه اخیر</h3><p>پیشنهاد اولیه: بررسی تفکیکی کانال‌های فروش، نرخ تبدیل، میانگین مبلغ سفارش و نرخ بازگشت مشتری. پیش از هر تصمیم اجرایی، داده واقعی و اثر مالی گزینه‌ها باید تأیید شود.</p></div>
+   </div>
+   <div class="panel tasks">
+    <div class="panel-head"><h2>وظایف اولویت‌دار</h2><span class="muted">اطلاعات ساختگی برای پیش‌نمایش</span></div>
+    <div class="task"><div><b>تحلیل علت افت فروش</b><small>مسئول: مدیر بازاریابی · موعد: ۳ روز</small></div><span class="priority">● بالا</span></div>
+    <div class="task"><div><b>بررسی جریان نقدی ماهانه</b><small>مسئول: CFO · موعد: ۲ روز</small></div><span class="priority">● بالا</span></div>
+    <div class="task"><div><b>بازطراحی شاخص‌های عملکرد</b><small>مسئول: BI · موعد: ۵ روز</small></div><span class="priority">● متوسط</span></div>
+   </div>
+   <div class="panel learning">
+    <div class="panel-head"><h2>مسیر یادگیری PROFESSOR MAX</h2><span class="muted">پیش‌نمایش</span></div>
+    <div class="lesson"><div><b>درس جاری: مبانی مدیریت</b><div class="muted">از ۲۴ درس دوره جامع</div></div><span class="status">سطح مقدماتی</span></div>
+    <div class="progress"><span></span></div>
+    <div class="muted">۳ درس از ۲۴ درس · درصد صرفاً نمونه است</div>
+   </div>
+  </div>
+  <div class="panel">
+   <div class="panel-head"><h2>شبکه ایجنت‌ها</h2><span class="muted">۱۱ نقش</span></div>
+   <div class="list">
+    <div class="agent"><div class="agent-icon">CEO</div><div class="agent-info"><b>مدیرعامل هوشمند</b><small>هماهنگی و جمع‌بندی</small></div><span class="dot"></span></div>
+    <div class="agent"><div class="agent-icon">ST</div><div class="agent-info"><b>مدیر استراتژی</b><small>راهبرد و رشد</small></div><span class="dot"></span></div>
+    <div class="agent"><div class="agent-icon">OP</div><div class="agent-info"><b>مدیر عملیات COO</b><small>فرایند و بهره‌وری</small></div><span class="dot"></span></div>
+    <div class="agent"><div class="agent-icon">CF</div><div class="agent-info"><b>مدیر مالی CFO</b><small>بودجه و سودآوری</small></div><span class="dot"></span></div>
+    <div class="agent"><div class="agent-icon">HR</div><div class="agent-info"><b>مدیر منابع انسانی</b><small>تیم و شایستگی</small></div><span class="dot"></span></div>
+    <div class="agent"><div class="agent-icon">MK</div><div class="agent-info"><b>بازاریابی و فروش</b><small>مشتری و درآمد</small></div><span class="dot"></span></div>
+    <div class="agent"><div class="agent-icon">PM</div><div class="agent-info"><b>مدیر پروژه PMO</b><small>زمان و تحویل</small></div><span class="dot"></span></div>
+    <div class="agent"><div class="agent-icon">BI</div><div class="agent-info"><b>هوش تجاری BI</b><small>داده و KPI</small></div><span class="dot"></span></div>
+    <div class="agent"><div class="agent-icon">RS</div><div class="agent-info"><b>ریسک و امنیت</b><small>کنترل و انطباق</small></div><span class="dot"></span></div>
+    <div class="agent"><div class="agent-icon">EA</div><div class="agent-info"><b>دستیار اجرایی</b><small>پیگیری مصوبات</small></div><span class="dot"></span></div>
+    <div class="agent"><div class="agent-icon">MAX</div><div class="agent-info"><b>PROFESSOR MAX</b><small>آموزش و ارزیابی مدیریت</small></div><span class="dot"></span></div>
+   </div>
+  </div>
+ </section>
+ <div class="footnote">MULTI MANAGEMENT AI · نسخه اولیه رابط · هیچ داده‌ای در این صفحه واقعی یا متصل به پایگاه داده نیست.</div>
+</main>
+</div>
+</body>
+</html>
