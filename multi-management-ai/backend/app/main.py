@@ -9,6 +9,7 @@ from uuid import UUID
 import psycopg
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from pydantic import BaseModel, Field
+from psycopg.types.json import Jsonb
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 INTERNAL_API_TOKEN = os.environ.get("INTERNAL_API_TOKEN", "")
@@ -126,7 +127,7 @@ def add_message(conversation_id: UUID, payload: MessageCreate):
         row = conn.execute(
             """INSERT INTO conversation_messages (conversation_id, role, content, metadata)
                VALUES (%s,%s,%s,%s) RETURNING id, created_at""",
-            (conversation_id, payload.role, payload.content, psycopg.types.json.Jsonb(payload.metadata)),
+            (conversation_id, payload.role, payload.content, Jsonb(payload.metadata)),
         ).fetchone()
         conn.execute("UPDATE conversations SET updated_at=now() WHERE id=%s", (conversation_id,))
     return {"id": row[0], "created_at": row[1]}
