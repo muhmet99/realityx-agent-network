@@ -78,6 +78,13 @@ class LearningAttemptCreate(BaseModel):
     improvements: list[str] = Field(default_factory=list)
 
 
+class AuditEventCreate(BaseModel):
+    event_type: str = Field(min_length=2, max_length=120)
+    entity_type: str | None = Field(default=None, max_length=80)
+    entity_id: str | None = Field(default=None, max_length=160)
+    details: dict[str, Any] = Field(default_factory=dict)
+
+
 class TaskCreate(BaseModel):
     assigned_agent: str = Field(min_length=2, max_length=80)
     task_type: str = Field(min_length=2, max_length=80)
@@ -301,3 +308,15 @@ def save_learning_attempt(payload: LearningAttemptCreate):
         "progress": {"current_lesson_number": progress[0],
                      "mastery_level": float(progress[1]), "status": progress[2]},
     }
+
+
+
+@app.post("/v1/audit-events", dependencies=[Depends(require_token)])
+def create_audit_event(payload: AuditEventCreate):
+    with db() as conn:
+        row = conn.execute(
+            """INSERT INTO audit_events (event_type, entity_type, entity_id, details)
+               VALUES (%s,%s,%s,%s) RETURNING id, created_at""",
+            (payload.event_type, payload.entity_type, payload.entity_id, Jsonb(payload.details)),
+        ).fetchone()
+    return {"id": row[0], "created_at": row[1]}
