@@ -23,6 +23,7 @@ Do not commit real credentials. The Compose file supplies these settings from th
 | GET | `/v1/learning/courses/{course_key}/lessons` | Read lesson content and rubric |
 | GET | `/v1/learning/progress/{user_id}` | Read learner progress |
 | POST | `/v1/learning/attempts` | Save evaluated answer and update progress |
+| POST | `/v1/audit-events` | Append a sanitized operational or error event |
 | POST | `/v1/tasks` | Queue an agent task |
 | GET | `/v1/tasks` | List tasks, optionally by status |
 
