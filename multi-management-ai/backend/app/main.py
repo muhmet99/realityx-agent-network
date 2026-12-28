@@ -289,8 +289,11 @@ def save_learning_attempt(payload: LearningAttemptCreate):
                 raise HTTPException(status_code=403, detail="Conversation does not belong to user")
             user_id = conversation[0]
         lesson = conn.execute(
-            """SELECT course_id, lesson_number
-               FROM learning_lessons WHERE id=%s""",
+            """SELECT l.course_id, l.lesson_number,
+                      (SELECT COALESCE(MAX(all_lessons.lesson_number), 1)
+                       FROM learning_lessons AS all_lessons
+                       WHERE all_lessons.course_id=l.course_id) AS final_lesson_number
+               FROM learning_lessons AS l WHERE l.id=%s""",
             (payload.lesson_id,),
         ).fetchone()
         if not lesson:
@@ -303,8 +306,8 @@ def save_learning_attempt(payload: LearningAttemptCreate):
             (user_id, payload.lesson_id, payload.answer, payload.score,
              payload.feedback, Jsonb(payload.strengths), Jsonb(payload.improvements)),
         ).fetchone()
-        next_lesson = min(lesson[1] + 1, 24) if payload.score >= 70 else lesson[1]
-        status = "completed" if lesson[1] >= 24 and payload.score >= 70 else "in_progress"
+        next_lesson = min(lesson[1] + 1, lesson[2]) if payload.score >= 70 else lesson[1]
+        status = "completed" if lesson[1] >= lesson[2] and payload.score >= 70 else "in_progress"
         progress = conn.execute(
             """INSERT INTO learning_progress
                  (user_id, course_id, current_lesson_number, mastery_level, status, last_activity_at)
