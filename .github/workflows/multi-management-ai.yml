@@ -20,3 +20,8 @@ jobs:
         run: python -m unittest discover -s multi-management-ai/tests -v
       - name: Compile backend Python modules
         run: python -m compileall -q multi-management-ai/backend/app
+      - name: Validate Docker Compose configuration
+        working-directory: multi-management-ai
+        run: |
+          cp config/.env.example .env
+          docker compose config --quiet
