@@ -48,13 +48,15 @@ The workflow:
 4. Persists the learner message.
 5. Calls the configured Groq model.
 6. Persists the assistant answer and lesson metadata.
-7. Returns the answer and lesson reference.
+7. For `action=evaluate`, requires a JSON evaluation with `score`, `feedback`, `strengths`, and `improvements`.
+8. Resolves the learner from the conversation owner, stores the attempt in `learning_attempts`, updates `learning_progress`, and returns the saved progress.
+9. For `action=lesson`, returns the teaching response without creating an assessment record.
 
-Use `action=evaluate` when submitting an answer for assessment. The backend exposes `POST /v1/learning/attempts` for storing an evaluated score and updating progress, but automatic extraction and submission of that score from the AI response is not yet wired into this workflow.
+Use `action=evaluate` when submitting an answer for assessment. The workflow now requests structured JSON from Groq, validates the score and feedback, then posts the attempt to `POST /v1/learning/attempts` using `conversation_id`. The backend resolves the learner from the conversation record, so callers cannot accidentally assign an evaluation to a different learner. A score of 70 or higher advances the current lesson; a lower score keeps the learner on that lesson.
 
 ## Current limitations
 - Conversation messages are persisted by this workflow.
 - Responses are grounded in the saved 24-lesson curriculum.
-- Assessment and progress persistence endpoints exist, but automatic score extraction and saving remain to be connected.
+- The evaluation path is implemented in the workflow JSON and covered by repository contract checks, but it has not yet been imported or runtime-tested in n8n.
 - Authentication is currently a shared internal bearer token; production multi-user authentication and role-based authorization remain future work.
 - No live n8n execution has been claimed. Import and runtime testing require an n8n instance.
