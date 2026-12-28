@@ -33,6 +33,16 @@ services:
       postgres:
         condition: service_healthy
 
+  dashboard:
+    build:
+      context: ./frontend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
   n8n:
     image: n8nio/n8n:stable
     restart: unless-stopped
