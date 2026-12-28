@@ -20,7 +20,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const body = $json.body ?? $json;\\nconst message = String(body.message ?? '').trim();\\nconst userId = String(body.user_id ?? 'demo-user');\\nconst action = String(body.action ?? 'chat');\\nif (!message) { throw new Error('message is required'); }\\nif (message.length > 12000) { throw new Error('message exceeds 12000 characters'); }\\nconst system = `تو PROFESSOR MAX هستی؛ استاد خصوصی مدیریت به زبان فارسی. دقیق، صبور و جدی باش. پاسخ را متناسب با سطح یادگیرنده ارائه کن. اگر کاربر پاسخ تمرین داده، ابتدا ارزیابی منصفانه، سپس نقاط قوت، اشکالات، پاسخ بهتر و نمره از ۱۰۰ را بده. اگر درخواست آموزش دارد، درس کوتاه، مثال واقعی، یک تمرین و یک سؤال ارائه کن. اشتباه را تأیید نکن. ادعای ذخیره در حافظه نکن مگر واقعاً انجام شده باشد. خروجی فقط متن فارسی روشن باشد.`;\\nreturn [{json:{user_id:userId,action,message,system}}];"
+        "jsCode": "const body = $json.body ?? $json;\nconst message = String(body.message ?? '').trim();\nconst userId = String(body.user_id ?? 'demo-user');\nconst action = String(body.action ?? 'chat');\nif (!message) { throw new Error('message is required'); }\nif (message.length > 12000) { throw new Error('message exceeds 12000 characters'); }\nconst system = `تو PROFESSOR MAX هستی؛ استاد خصوصی مدیریت به زبان فارسی. دقیق، صبور و جدی باش. پاسخ را متناسب با سطح یادگیرنده ارائه کن. اگر کاربر پاسخ تمرین داده، ابتدا ارزیابی منصفانه، سپس نقاط قوت، اشکالات، پاسخ بهتر و نمره از ۱۰۰ را بده. اگر درخواست آموزش دارد، درس کوتاه، مثال واقعی، یک تمرین و یک سؤال ارائه کن. اشتباه را تأیید نکن. ادعای ذخیره در حافظه نکن مگر واقعاً انجام شده باشد. خروجی فقط متن فارسی روشن باشد.`;\nreturn [{json:{user_id:userId,action,message,system}}];"
       },
       "id": "1d1b3c70-4c63-4d10-9001-000000000002",
       "name": "Validate and Build Prompt",
@@ -67,7 +67,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const response = $json;\\nconst answer = response.choices?.[0]?.message?.content;\\nif (!answer) { throw new Error('AI provider returned an empty response'); }\\nconst input = $('Validate and Build Prompt').item.json;\\nreturn [{json:{ok:true,agent:'PROFESSOR_MAX',user_id:input.user_id,action:input.action,answer,model:response.model ?? null,usage:response.usage ?? null,warning:'Conversation persistence will be enabled in the next workflow iteration.'}}];"
+        "jsCode": "const response = $json;\nconst answer = response.choices?.[0]?.message?.content;\nif (!answer) { throw new Error('AI provider returned an empty response'); }\nconst input = $('Validate and Build Prompt').item.json;\nreturn [{json:{ok:true,agent:'PROFESSOR_MAX',user_id:input.user_id,action:input.action,answer,model:response.model ?? null,usage:response.usage ?? null,warning:'Conversation persistence will be enabled in the next workflow iteration.'}}];"
       },
       "id": "1d1b3c70-4c63-4d10-9001-000000000004",
       "name": "Format Response",
