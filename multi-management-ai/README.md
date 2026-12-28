@@ -19,6 +19,8 @@
 - [x] Docker Compose قابل انتقال برای PostgreSQL و n8n
 - [x] Workflow اولیه PROFESSOR MAX با اتصال به Groq
 - [x] مستند Import و قرارداد ورودی/خروجی Workflow
+- [x] سرفصل‌های اولیه ۲۴ درس PROFESSOR MAX در migration جداگانه
+- [x] رجیستری ۱۱ نقش تخصصی و قرارداد خروجی مشترک ایجنت‌ها
 - [ ] اجرای واقعی Docker Compose و اعمال migration
 - [ ] تست Workflow روی نمونه n8n واقعی
 - [ ] ذخیره پایدار مکالمات و نمرات در PostgreSQL
